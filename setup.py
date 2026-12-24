@@ -838,6 +838,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--preset", choices=["minimal", "standard", "full"], help="Orchestrator preset (full enables --install and --verify)")
     parser.add_argument("--install", action="store_true", help="Run package manager install after applying changes")
     parser.add_argument("--verify", action="store_true", help="Run type-check, lint, lint:translations, and test after applying changes")
+    parser.add_argument("--ai-docs", choices=["keep", "init", "bootstrap", "reset"], help="Manage two-tier .ai/ docs (bootstrap drafts unset human docs & updates live agent docs)")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output for agents and CI")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
@@ -914,16 +915,19 @@ def run_category_menu(args: argparse.Namespace) -> None:
         print(f"  {cyan('3')} {bold('Expo / EAS Config')}   {dim(eas_info)}")
         print(f"  {cyan('4')} {bold('Env & Branding')}      {dim(env_info)}")
         print(f"  {cyan('5')} {bold('Package Manager')}     {dim(f'(current: {current_pm})')}")
+        ai_st = get_ai_docs_status()
+        ai_info = f"(rules: {ai_st['human_rules_status']}, goals: {ai_st['human_goals_status']})"
         print(f"  {cyan('6')} {bold('Template Cleanup')}    {dim('(reset .git, remove cli/docs, swap README)')}")
-        print(f"  {cyan('7')} {bold('Run Full Wizard')}     {dim('(show all options in sequence)')}")
+        print(f"  {cyan('7')} {bold('AI Agent Docs')}       {dim(ai_info)}")
+        print(f"  {cyan('8')} {bold('Run Full Wizard')}     {dim('(show all options in sequence)')}")
         print(f"  {cyan('0')} {bold('Exit')}")
         print()
 
-        choice = prompt("Select a category (0-7)", "0")
+        choice = prompt("Select a category (0-8)", "0")
         if choice == "0":
             print(dim("Goodbye!"))
             return
-        if choice == "7":
+        if choice == "8":
             run_full_wizard(args)
             return
 
@@ -979,8 +983,16 @@ def run_category_menu(args: argparse.Namespace) -> None:
             cfg["reset_git"] = prompt_bool("Reset .git history and initialize a fresh repo?", False)
             cfg["remove_cli_docs"] = prompt_bool("Remove template cli/ and docs/ directories?", False)
             cfg["replace_readme"] = prompt_bool("Replace README.md with README-project.md?", False)
+        elif choice == "7":
+            print(f"\n{bold('AI Agent Docs (.ai/)')}")
+            print(f"  {cyan('1')} bootstrap {dim('(update live .ai/agent/ + draft unset .ai/human/ docs)')}")
+            print(f"  {cyan('2')} init      {dim('(ensure .ai/ folders exist without overwriting)')}")
+            print(f"  {cyan('3')} reset     {dim('(reset .ai/agent/ while protecting .ai/human/)')}")
+            print(f"  {cyan('4')} keep      {dim('(do nothing)')}")
+            pick = prompt("Choose AI docs action (1-4)", "1")
+            cfg["ai_docs"] = {"1": "bootstrap", "2": "init", "3": "reset", "4": "keep"}.get(pick.strip(), "bootstrap")
         else:
-            print(red("  ✗ Please enter a number from 0 to 7."))
+            print(red("  ✗ Please enter a number from 0 to 8."))
             continue
 
         if args.dry_run:
@@ -999,6 +1011,8 @@ def run_category_menu(args: argparse.Namespace) -> None:
         changed = apply_config(cfg, dry_run=False)
         if choice == "5":
             changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+        if choice == "7":
+            changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=False))
         save_state(cfg, dry_run=False)
         print(green("\n✓ Updated!"))
         for item in changed:
@@ -1010,11 +1024,12 @@ def run_category_menu(args: argparse.Namespace) -> None:
 def run_full_wizard(args: argparse.Namespace) -> None:
     current = detect_current_values()
 
-    print()
-    print(bold(cyan("╔══════════════════════════════════════════════════════╗")))
-    print(bold(cyan("║   React Native (Expo SDK 58) Template Setup Wizard   ║")))
-    print(bold(cyan("╚══════════════════════════════════════════════════════╝")))
-    print(dim("Press Enter to accept the default shown in brackets.\n"))
+    if not args.json:
+        print()
+        print(bold(cyan("╔══════════════════════════════════════════════════════╗")))
+        print(bold(cyan("║   React Native (Expo SDK 58) Template Setup Wizard   ║")))
+        print(bold(cyan("╚══════════════════════════════════════════════════════╝")))
+        print(dim("Press Enter to accept the default shown in brackets.\n"))
 
     interactive = not args.yes
 
@@ -1204,8 +1219,9 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         "replace_readme": replace_readme,
     }
 
-    print()
-    print(bold("Summary of changes:"))
+    if not args.json:
+        print()
+        print(bold("Summary of changes:"))
     rows = [
         ("App Name", name),
         ("Slug / pkg name", slug),
@@ -1224,9 +1240,10 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         ("Remove cli/ & docs/", "Yes" if remove_cli_docs else "No"),
         ("Swap README.md", "Yes" if replace_readme else "No"),
     ]
-    for k, v in rows:
-        print(f"  {cyan(k.ljust(20))} {v}")
-    print()
+    if not args.json:
+        for k, v in rows:
+            print(f"  {cyan(k.ljust(20))} {v}")
+        print()
 
     if args.dry_run:
         changed = apply_config(cfg, dry_run=True)
@@ -1245,6 +1262,8 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     changed = apply_config(cfg, dry_run=False)
     changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
     changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+    ai_docs_mode = args.ai_docs or "init"
+    changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=False))
     save_state(cfg, dry_run=False)
     do_install = bool(args.install or args.preset == "full")
     do_verify = bool(args.verify or args.preset == "full")
@@ -1301,8 +1320,149 @@ CONFIG_SCHEMA = {
         "replace_readme": {"type": "boolean"},
         "install": {"type": "boolean"},
         "verify": {"type": "boolean"},
+        "ai_docs": {"type": "string", "enum": ["keep", "init", "bootstrap", "reset"]},
     },
 }
+
+
+def _read_frontmatter_status(path: Path) -> str:
+    if not path.exists():
+        return "missing"
+    head = path.read_text(encoding="utf-8")[:300]
+    m = re.search(r"^status:\s*(.+)$", head, re.MULTILINE)
+    return m.group(1).strip() if m else "unknown"
+
+
+def get_ai_docs_status() -> dict[str, object]:
+    human_dir = ROOT / ".ai" / "human"
+    agent_dir = ROOT / ".ai" / "agent"
+    return {
+        "index_exists": (agent_dir / "INDEX.md").exists(),
+        "handoff_exists": (agent_dir / "handoff.md").exists(),
+        "human_rules_status": _read_frontmatter_status(human_dir / "rules.md"),
+        "human_goals_status": _read_frontmatter_status(human_dir / "goals.md"),
+        "human_decisions_status": _read_frontmatter_status(human_dir / "decisions.md"),
+    }
+
+
+def apply_ai_docs(mode: str, cfg: dict[str, object], dry_run: bool) -> list[str]:
+    if mode == "keep":
+        return []
+
+    human_dir = ROOT / ".ai" / "human"
+    agent_dir = ROOT / ".ai" / "agent"
+    changed: list[str] = []
+
+    name = str(cfg.get("name", "rn-template"))
+    slug = str(cfg.get("slug", "rn-template"))
+    package = str(cfg.get("package", "com.sameer.rntemplate"))
+    pm = str(cfg.get("pm", "pnpm"))
+
+    features_dir = ROOT / "src" / "features"
+    features = (
+        sorted(d.name for d in features_dir.iterdir() if d.is_dir())
+        if features_dir.exists()
+        else []
+    )
+    features_str = ", ".join(f"`{f}/`" for f in features) if features else "`(none)`"
+
+    def write_if_needed(path: Path, content: str, force: bool = False) -> None:
+        if path.exists() and not force:
+            return
+        if not dry_run:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        changed.append(str(path.relative_to(ROOT)))
+
+    # Human docs — NEVER overwrite status: human-authored
+    rules_path = human_dir / "rules.md"
+    goals_path = human_dir / "goals.md"
+    rules_status = _read_frontmatter_status(rules_path)
+    goals_status = _read_frontmatter_status(goals_path)
+
+    if mode == "bootstrap":
+        if rules_status in ("missing", "unset"):
+            draft_rules = f"""---
+status: agent-draft
+owner: human
+priority: highest
+---
+
+# Project Rules & Constraints (Agent Draft — Review Recommended)
+
+> Bootstrapped by `setup.py --ai-docs bootstrap`. Edit as needed and change `status: human-authored` to lock this file.
+
+## Non-Negotiable Rules
+
+- Keep changes minimal, typed (strict TypeScript), and scoped to the task.
+- Always run `{pm} run type-check`, `{pm} run lint`, `{pm} run lint:translations`, and `{pm} run test` before handing off.
+- Use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`).
+- Keep `.ai/agent/` synchronized 1:1 with meaningful codebase changes.
+
+## Protected Areas
+
+- `app.config.ts` / `env.ts` (`{name}` / `{package}`)
+- `.github/workflows/`
+- `src/lib/storage.tsx` (auto-switching Expo Go ↔ MMKV adapter)
+"""
+            write_if_needed(rules_path, draft_rules, force=True)
+
+        if goals_status in ("missing", "unset"):
+            draft_goals = f"""---
+status: agent-draft
+owner: human
+priority: highest
+---
+
+# Product Goals & Non-Goals (Agent Draft — Review Recommended)
+
+> Bootstrapped by `setup.py --ai-docs bootstrap`. Edit with your real product goals and change `status: human-authored`.
+
+## Vision
+
+- `{name}` (`{slug}`) — cross-platform React Native app built on Expo SDK 58.
+
+## Current Priorities
+
+1. Complete core feature modules and connect live API endpoints (`env.ts`).
+2. Review and customize `.ai/human/rules.md` and `.ai/human/goals.md`.
+
+## Non-Goals
+
+- Do not eject or manually edit `android/` or `ios/` unless required.
+"""
+            write_if_needed(goals_path, draft_goals, force=True)
+
+    # Agent docs — live 1:1 snapshot
+    if mode in ("bootstrap", "reset"):
+        handoff_content = f"""---
+owner: agent
+sync: 1:1 with codebase
+---
+
+# Session Handoff
+
+## Current State
+
+- **App**: `{name}` (`{slug}` · `{package}`)
+- **Package manager**: `{pm}`
+- **Features**: {features_str}
+- **Storage**: Auto-detecting adapter (`src/lib/storage.tsx`: Expo Go `AsyncStorage` ↔ Native/Prod `react-native-mmkv`).
+
+## Next Step for Incoming Agent
+
+1. Check `.ai/human/rules.md` and `.ai/human/goals.md` (highest authority).
+2. Read `.ai/agent/INDEX.md` and open only the files needed for your task.
+"""
+        write_if_needed(agent_dir / "handoff.md", handoff_content, force=True)
+
+    elif mode == "init":
+        if not (agent_dir / "INDEX.md").exists():
+            write_if_needed(agent_dir / "INDEX.md", "# Agent Docs Index\n\nAdd task-to-file routing entries here.\n")
+        if not (agent_dir / "handoff.md").exists():
+            write_if_needed(agent_dir / "handoff.md", f"# Session Handoff\n\nApp: `{name}` (`{pm}`)\n")
+
+    return changed
 
 
 def get_status_payload() -> dict[str, object]:
@@ -1314,6 +1474,7 @@ def get_status_payload() -> dict[str, object]:
         "state_file": str(STATE_FILE.name),
         "package_manager": pm,
         "runtime_storage": "auto (Expo Go: AsyncStorage, Native/Prod: MMKV)",
+        "ai_docs": get_ai_docs_status(),
         "config": current,
         "node_version": subprocess.run(
             ["node", "-v"], cwd=ROOT, text=True, capture_output=True, check=False
@@ -1448,6 +1609,8 @@ def apply_config_file(args: argparse.Namespace) -> None:
     changed = apply_config(cfg, dry_run=args.dry_run)
     changed.extend(apply_runtime_mode(mode, dry_run=args.dry_run))
     changed.extend(apply_package_manager(pm, delete_other_pm, dry_run=args.dry_run))
+    ai_docs_mode = str(raw.get("ai_docs", args.ai_docs if args.ai_docs is not None else "init"))
+    changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=args.dry_run))
     save_state(cfg, dry_run=args.dry_run)
     actions = run_orchestrator_actions(pm, do_install, do_verify, args.dry_run)
     all_ok = all(a["ok"] for a in actions)
@@ -1514,6 +1677,7 @@ def main() -> None:
             "reset_git",
             "remove_cli_docs",
             "replace_readme",
+            "ai_docs",
             "yes",
             "full",
         )

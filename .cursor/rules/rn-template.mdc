@@ -1,17 +1,14 @@
 ---
-description: Rules and setup orchestrator conventions for rn-template (Expo SDK 58)
+description: Rules, two-tier .ai/ dynamic docs, and setup.py orchestrator conventions for rn-template
 globs: "**/*"
 alwaysApply: true
 ---
 
 # rn-template Rules
 
-- Read `AGENTS.md` for full architecture, patterns, and setup orchestrator details.
-- Always configure project identity, package manager, and cleanup via `python3 setup.py` (`--status --json`, `--schema`, `--config <file.json> --yes --json`, `--preset full`, `--install`, `--verify`, `--dry-run`, `--full`).
-- Use `@/` imports everywhere.
-- Import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, and `useIsFocused` from `expo-router`.
-- Import `SafeAreaView` from `react-native-safe-area-context` (or `@/components/ui`).
-- Guard `SplashScreen.setOptions()` with `!isRunningInExpoGo()` from `expo`.
-- Always access persistence through `@/lib/storage` (auto-selects AsyncStorage in Expo Go, MMKV in native/prod builds).
-- Use TanStack Form + Zod for forms and async `render()` / `setup()` in RNTL v14 tests.
+- Start every session by reading `.ai/agent/INDEX.md` (load only task-relevant files), `.ai/human/rules.md` + `.ai/human/goals.md` (highest authority), and `.ai/agent/handoff.md`.
+- Never overwrite `.ai/human/*` files marked `status: human-authored`. If human docs are `status: unset`, draft best-practice defaults (`status: agent-draft`) first and flag them for review.
+- Keep `.ai/agent/*` (`handoff.md`, `architecture.md`, `plan.md`, `changelog.md`, `INDEX.md`) updated 1:1 on every meaningful change.
+- Use `python3 setup.py` for configuration (`--status --json`, `--schema`, `--config <file.json> --yes --json`, `--ai-docs {keep,init,bootstrap,reset}`, `--preset full`, `--install`, `--verify`, `--dry-run`, `--full`).
+- Use `@/` imports; import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, `useIsFocused` from `expo-router`; `SafeAreaView` from `react-native-safe-area-context`; guard `SplashScreen.setOptions()` with `!isRunningInExpoGo()`; use `@/lib/storage` for persistence.
 - Follow Conventional Commits and verify with `type-check`, `lint`, `lint:translations`, and `test`.
