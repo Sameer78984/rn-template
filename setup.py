@@ -972,18 +972,140 @@ def detect_current_ndk_setting() -> str:
     return "auto"
 
 
-def apply_ndk_version(ndk_version: str, dry_run: bool) -> list[str]:
+def _patch_root_build_gradle(path: Path, resolved: str, resolved_path: Optional[str], dry_run: bool) -> bool:
+    raw = path.read_text(encoding="utf-8")
+    new_raw = raw
+
+    ndk_path_line = f'      ndkPath = "{resolved_path}"\n' if resolved_path else ""
+    block = (
+        "// BEGIN rn-template NDK override\n"
+        "allprojects {\n"
+        "  ext {\n"
+        f'    ndkVersion = "{resolved}"\n'
+        "  }\n"
+        "}\n\n"
+        "subprojects {\n"
+        '  plugins.withId("com.android.library") {\n'
+        "    android {\n"
+        f'      ndkVersion = "{resolved}"\n'
+        f"{ndk_path_line}"
+        "    }\n"
+        "  }\n"
+        '  plugins.withId("com.android.application") {\n'
+        "    android {\n"
+        f'      ndkVersion = "{resolved}"\n'
+        f"{ndk_path_line}"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "// END rn-template NDK override"
+    )
+
+    marker_re = r"// BEGIN rn-template NDK override.*?// END rn-template NDK override"
+    if re.search(marker_re, new_raw, re.DOTALL):
+        new_raw = re.sub(marker_re, block, new_raw, flags=re.DOTALL)
+    else:
+        # Also update any existing ndkVersion literals
+        new_raw = re.sub(
+            r'(ndkVersion\s*=\s*findProperty\([^)]+\)\s*\?:\s*")[^"]+(")',
+            rf"\g<1>{resolved}\g<2>",
+            new_raw,
+        )
+        new_raw = re.sub(
+            r'(ndkVersion\s+")[0-9.]+(")',
+            rf"\g<1>{resolved}\g<2>",
+            new_raw,
+        )
+        # Insert BEFORE apply plugin lines so allprojects.ext runs before plugins evaluate
+        m = re.search(r'^apply\s+plugin:', new_raw, re.MULTILINE)
+        if m:
+            new_raw = new_raw[:m.start()] + block + "\n\n" + new_raw[m.start():]
+        else:
+            new_raw = new_raw.rstrip() + "\n\n" + block + "\n"
+
+    if new_raw != raw:
+        if not dry_run:
+            path.write_text(new_raw, encoding="utf-8")
+        return True
+    return False
+
+
+def _patch_app_build_gradle(path: Path, resolved: str, resolved_path: Optional[str], dry_run: bool) -> bool:
+    raw = path.read_text(encoding="utf-8")
+    new_raw = raw
+
+    # Update or remove existing ndkVersion / ndkPath inside android { ... }
+    if re.search(r'^\s*ndkVersion\s+.*$', new_raw, re.MULTILINE):
+        new_raw = re.sub(
+            r'^(\s*)ndkVersion\s+.*$',
+            rf'\g<1>ndkVersion "{resolved}"',
+            new_raw,
+            flags=re.MULTILINE,
+        )
+        inserted_ver = True
+    else:
+        inserted_ver = False
+
+    if resolved_path:
+        if re.search(r'^\s*ndkPath\s+.*$', new_raw, re.MULTILINE):
+            new_raw = re.sub(
+                r'^(\s*)ndkPath\s+.*$',
+                rf'\g<1>ndkPath "{resolved_path}"',
+                new_raw,
+                flags=re.MULTILINE,
+            )
+            inserted_path = True
+        else:
+            inserted_path = False
+    else:
+        inserted_path = True
+
+    lines_to_insert: list[str] = []
+    if not inserted_ver:
+        lines_to_insert.append(f'    ndkVersion "{resolved}"')
+    if not inserted_path and resolved_path:
+        lines_to_insert.append(f'    ndkPath "{resolved_path}"')
+
+    if lines_to_insert:
+        m = re.search(r'^android\s*\{\s*$', new_raw, re.MULTILINE)
+        if m:
+            insert_block = "\n" + "\n".join(lines_to_insert)
+            new_raw = new_raw[:m.end()] + insert_block + new_raw[m.end():]
+        else:
+            block = "\nandroid {\n" + "\n".join(lines_to_insert) + "\n}\n"
+            new_raw = new_raw.rstrip() + "\n" + block
+
+    if new_raw != raw:
+        if not dry_run:
+            path.write_text(new_raw, encoding="utf-8")
+        return True
+    return False
+
+
+def apply_ndk_version(ndk_version: str, dry_run: bool, run_prebuild: bool = False, pm: str = "pnpm") -> list[str]:
     changed: list[str] = []
     target = ndk_version.strip() or "auto"
+    info = detect_installed_ndks()
+    valid = info["installed_valid"]
+    assert isinstance(valid, list)
+    sdk_path = info["sdk_path"]
+
     if target == "auto":
-        info = detect_installed_ndks()
-        valid = info["installed_valid"]
-        assert isinstance(valid, list)
         if not valid:
             return changed
         resolved = valid[0]
     else:
         resolved = target
+
+    resolved_path: Optional[str] = None
+    if sdk_path:
+        candidate = Path(str(sdk_path)) / "ndk" / resolved
+        resolved_path = candidate.as_posix()
+
+    if run_prebuild and not (ROOT / "android").exists() and not dry_run:
+        run_prefix = PM_CONFIG.get(pm, PM_CONFIG["pnpm"])["run_prefix"].strip().split()
+        subprocess.run([*run_prefix, "prebuild:development"], cwd=ROOT, check=False)
+        changed.append("ran prebuild:development to generate android/")
 
     gradle_props = ROOT / "android" / "gradle.properties"
     if gradle_props.exists():
@@ -998,23 +1120,17 @@ def apply_ndk_version(ndk_version: str, dry_run: bool) -> list[str]:
                 gradle_props.write_text(new_raw, encoding="utf-8")
             changed.append(f"android/gradle.properties (android.ndkVersion={resolved})")
 
+    for app_gradle in (ROOT / "android" / "app" / "build.gradle", ROOT / "android" / "app" / "src" / "build.gradle"):
+        if app_gradle.exists():
+            if _patch_app_build_gradle(app_gradle, resolved, resolved_path, dry_run):
+                rel = app_gradle.relative_to(ROOT).as_posix()
+                suffix = f'ndkVersion="{resolved}", ndkPath="{resolved_path}"' if resolved_path else f'ndkVersion="{resolved}"'
+                changed.append(f"{rel} ({suffix})")
+
     build_gradle = ROOT / "android" / "build.gradle"
     if build_gradle.exists():
-        raw = build_gradle.read_text(encoding="utf-8")
-        new_raw = re.sub(
-            r'(ndkVersion\s*=\s*findProperty\([^)]+\)\s*\?:\s*")[^"]+(")',
-            rf"\g<1>{resolved}\g<2>",
-            raw,
-        )
-        new_raw = re.sub(
-            r'(ndkVersion\s+")[0-9.]+(")',
-            rf"\g<1>{resolved}\g<2>",
-            new_raw,
-        )
-        if new_raw != raw:
-            if not dry_run:
-                build_gradle.write_text(new_raw, encoding="utf-8")
-            changed.append(f"android/build.gradle (ndkVersion={resolved})")
+        if _patch_root_build_gradle(build_gradle, resolved, resolved_path, dry_run):
+            changed.append(f"android/build.gradle (allprojects/subprojects NDK override={resolved})")
 
     return changed
 
@@ -1131,6 +1247,8 @@ def run_category_menu(args: argparse.Namespace) -> None:
             default_pick = valid_ndks[0] if (ndk_setting == "auto" and valid_ndks) else ndk_setting
             entered = prompt("NDK version or 'auto' (uses latest valid installed)", default_pick)
             cfg["ndk_version"] = entered.strip() or "auto"
+            if not (ROOT / "android").exists():
+                cfg["run_prebuild"] = prompt_bool("android/ folder not found. Run prebuild:development first to inject ndkVersion & ndkPath?", True)
         elif choice == "8":
             print(f"\n{bold('Template Cleanup')}")
             cfg["reset_git"] = prompt_bool("Reset .git history and initialize a fresh repo?", False)
@@ -1173,7 +1291,7 @@ def run_category_menu(args: argparse.Namespace) -> None:
         if choice == "6":
             changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
         if choice == "7":
-            changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False))
+            changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False, run_prebuild=bool(cfg.get("run_prebuild", False)), pm=str(cfg["pm"])))
         if choice == "9":
             changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=False))
         save_state(cfg, dry_run=False)
