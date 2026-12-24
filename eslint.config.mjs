@@ -44,6 +44,7 @@ export default antfu(
 
   // Custom rules
   {
+    files: ['**/*.{js,jsx,ts,tsx,mjs,cjs}'],
     rules: {
       'max-params': ['error', 3],
       'max-lines-per-function': ['error', 110],
