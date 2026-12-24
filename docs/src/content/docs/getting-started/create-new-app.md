@@ -46,3 +46,22 @@ npx eas-cli init
 pnpm run prebuild:development
 pnpm start
 ```
+
+## Runtime Modes: Development Build vs Expo Go
+
+`rn-template` uses **MMKV** (`react-native-mmkv` + `react-native-nitro-modules`) by default for fast synchronous storage, which requires an Expo **Development Build**.
+
+If you want to preview and develop directly in **Expo Go** without native rebuilds, run:
+
+```bash
+python3 setup.py --mode expo-go
+pnpm install
+pnpm start
+```
+
+This swaps `src/lib/storage.tsx` to an in-memory-cached **AsyncStorage** adapter, updates the three storage hooks (`useIsFirstTime`, `useSelectedTheme`, `useSelectedLanguage`), and updates `package.json` and `jest-setup.ts`. Switch back to native MMKV anytime with:
+
+```bash
+python3 setup.py --mode dev-build
+pnpm install
+```

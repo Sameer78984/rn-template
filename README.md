@@ -36,12 +36,15 @@ A modern, production-ready React Native starter template maintained by **Sameer*
    - Expo account owner & EAS Project ID
    - API base URL (`.env`), version, GitHub repo URL, and brand background color
    - E2E workflow `APP_ID` values and translation welcome strings
+   - Runtime mode: **Development Build** (MMKV + Nitro, default) or **Expo Go** (AsyncStorage adapter, no native rebuild)
    - Optional template cleanup (`.git` reset, removing `cli/` & `docs/`, swapping `README.md`, deleting `setup.py`)
 
    You can also preview changes without modifying files:
 
    ```bash
    python3 setup.py --dry-run
+   python3 setup.py --mode expo-go     # Switch to Expo Go (AsyncStorage)
+   python3 setup.py --mode dev-build   # Switch back to Dev Build (MMKV)
    ```
 
 2. **Install dependencies** and verify your environment:

@@ -46,7 +46,7 @@ export type NInputProps = {
   error?: string;
 } & TextInputProps;
 
-export function Input({ ref, ...props }: NInputProps & { ref?: React.Ref<NTextInput | null> }) {
+export function Input({ ref, ...props }: NInputProps & { ref?: React.Ref<React.ComponentRef<typeof NTextInput>> }) {
   const { label, error, testID, onBlur: onBlurProp, onFocus: onFocusProp, ...inputProps } = props;
   const [isFocussed, setIsFocussed] = React.useState(false);
 

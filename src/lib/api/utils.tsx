@@ -3,8 +3,6 @@ import type {
   GetPreviousPageParamFunction,
 } from '@tanstack/react-query';
 
-const URL_PARAM_REGEX = /[?&]([^=#]+)=([^&#]*)/g;
-
 export type PaginateQuery<T> = {
   results: T[];
   count: number;
@@ -27,6 +25,8 @@ export function normalizePages<T>(pages?: PaginateQuery<T>[]): T[] {
     ? pages.reduce((prev: T[], current) => [...prev, ...current.results], [])
     : [];
 }
+
+const URL_PARAM_REGEX = /[?&]([^=#]+)=([^&#]*)/g;
 
 // a function that accept a url and return params as an object
 export function getUrlParameters(

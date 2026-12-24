@@ -22,11 +22,11 @@ function customRender(ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>
 }
 
 // use this if you want to test user events
-export function setup(ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) {
+export async function setup(ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) {
   const Wrapper = createAppWrapper();
   return {
     user: userEvent.setup(),
-    ...render(ui, { wrapper: Wrapper, ...options }),
+    ...(await render(ui, { wrapper: Wrapper, ...options })),
   };
 }
 

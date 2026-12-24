@@ -266,6 +266,244 @@ def update_file(path: Path, transform: Callable[[str], str], dry_run: bool) -> b
     return True
 
 
+
+EXPO_GO_STORAGE_TSX = """import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as React from 'react';
+
+type Listener = () => void;
+
+const cache = new Map<string, string>();
+const listeners = new Map<string, Set<Listener>>();
+
+function notify(key: string) {
+  listeners.get(key)?.forEach(cb => cb());
+}
+
+function subscribe(key: string, listener: Listener) {
+  if (!listeners.has(key)) {
+    listeners.set(key, new Set());
+  }
+  listeners.get(key)!.add(listener);
+  return () => {
+    listeners.get(key)?.delete(listener);
+  };
+}
+
+// Hydrate cache on startup so synchronous reads match MMKV behavior once loaded
+void AsyncStorage.getAllKeys().then(async (keys) => {
+  if (!keys.length) {
+    return;
+  }
+  const entries = await AsyncStorage.multiGet(keys);
+  for (const [k, v] of entries) {
+    if (v !== null) {
+      cache.set(k, v);
+      notify(k);
+    }
+  }
+});
+
+export const storage = {
+  getString(key: string): string | undefined {
+    return cache.get(key);
+  },
+  getBoolean(key: string): boolean | undefined {
+    const raw = cache.get(key);
+    if (raw === undefined) {
+      return undefined;
+    }
+    return raw === 'true';
+  },
+  set(key: string, value: string | boolean | number) {
+    const str = String(value);
+    cache.set(key, str);
+    notify(key);
+    void AsyncStorage.setItem(key, str);
+  },
+  remove(key: string) {
+    cache.delete(key);
+    notify(key);
+    void AsyncStorage.removeItem(key);
+  },
+  delete(key: string) {
+    this.remove(key);
+  },
+};
+
+export function useStorageString(key: string, _storage?: typeof storage) {
+  const value = React.useSyncExternalStore(
+    cb => subscribe(key, cb),
+    () => storage.getString(key),
+    () => undefined,
+  );
+  const setValue = React.useCallback(
+    (next: string | undefined) => {
+      if (next === undefined) {
+        storage.remove(key);
+      }
+      else {
+        storage.set(key, next);
+      }
+    },
+    [key],
+  );
+  return [value, setValue] as const;
+}
+
+export function useStorageBoolean(key: string, _storage?: typeof storage) {
+  const value = React.useSyncExternalStore(
+    cb => subscribe(key, cb),
+    () => storage.getBoolean(key),
+    () => undefined,
+  );
+  const setValue = React.useCallback(
+    (next: boolean | undefined) => {
+      if (next === undefined) {
+        storage.remove(key);
+      }
+      else {
+        storage.set(key, next);
+      }
+    },
+    [key],
+  );
+  return [value, setValue] as const;
+}
+
+export function getItem<T>(key: string): T | null {
+  const value = storage.getString(key);
+  return value ? JSON.parse(value) || null : null;
+}
+
+export async function setItem<T>(key: string, value: T) {
+  storage.set(key, JSON.stringify(value));
+}
+
+export async function removeItem(key: string) {
+  storage.remove(key);
+}
+"""
+
+DEV_BUILD_STORAGE_TSX = """import { createMMKV } from 'react-native-mmkv';
+
+export const storage = createMMKV();
+
+export function getItem<T>(key: string): T | null {
+  const value = storage.getString(key);
+  return value ? JSON.parse(value) || null : null;
+}
+
+export async function setItem<T>(key: string, value: T) {
+  storage.set(key, JSON.stringify(value));
+}
+
+export async function removeItem(key: string) {
+  storage.remove(key);
+}
+"""
+
+
+def apply_runtime_mode(mode: str, dry_run: bool) -> list[str]:
+    """Switch storage layer between Development Build (MMKV) and Expo Go (AsyncStorage)."""
+    changed: list[str] = []
+    pkg_path = ROOT / "package.json"
+    storage_path = ROOT / "src" / "lib" / "storage.tsx"
+    jest_setup_path = ROOT / "jest-setup.ts"
+    hook_files = [
+        (ROOT / "src" / "lib" / "hooks" / "use-is-first-time.tsx", "useMMKVBoolean", "useStorageBoolean"),
+        (ROOT / "src" / "lib" / "hooks" / "use-selected-theme.tsx", "useMMKVString", "useStorageString"),
+        (ROOT / "src" / "lib" / "i18n" / "utils.tsx", "useMMKVString", "useStorageString"),
+    ]
+
+    if mode == "expo-go":
+        if pkg_path.exists():
+            data = json.loads(pkg_path.read_text(encoding="utf-8"))
+            deps = data.get("dependencies", {})
+            deps.pop("react-native-mmkv", None)
+            deps.pop("react-native-nitro-modules", None)
+            deps["@react-native-async-storage/async-storage"] = "2.2.0"
+            data["dependencies"] = dict(sorted(deps.items()))
+            if not dry_run:
+                pkg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            changed.append("package.json (swapped MMKV -> AsyncStorage for Expo Go)")
+
+        if storage_path.exists():
+            if not dry_run:
+                storage_path.write_text(EXPO_GO_STORAGE_TSX, encoding="utf-8")
+            changed.append("src/lib/storage.tsx (Expo Go AsyncStorage adapter)")
+
+        for fpath, old_hook, new_hook in hook_files:
+            if fpath.exists():
+                def _swap_to_expo_go(src: str, _old: str = old_hook, _new: str = new_hook) -> str:
+                    src = src.replace(f"import {{ {_old} }} from 'react-native-mmkv';\n", "")
+                    if _new not in src:
+                        src = src.replace(
+                            "import { storage } from '../storage';",
+                            f"import {{ storage, {_new} }} from '../storage';",
+                        )
+                    src = src.replace(_old, _new)
+                    return src
+
+                if update_file(fpath, _swap_to_expo_go, dry_run):
+                    changed.append(str(fpath.relative_to(ROOT)))
+
+        if jest_setup_path.exists():
+            def _mock_async(src: str) -> str:
+                if "@react-native-async-storage/async-storage" in src:
+                    return src
+                return src + """
+// Mock AsyncStorage for Expo Go mode
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+    getAllKeys: jest.fn(async () => []),
+    multiGet: jest.fn(async () => []),
+  },
+}));
+"""
+            if update_file(jest_setup_path, _mock_async, dry_run):
+                changed.append("jest-setup.ts (added AsyncStorage mock)")
+
+    elif mode == "dev-build":
+        if pkg_path.exists():
+            data = json.loads(pkg_path.read_text(encoding="utf-8"))
+            deps = data.get("dependencies", {})
+            deps.pop("@react-native-async-storage/async-storage", None)
+            deps["react-native-mmkv"] = "~4.3.2"
+            deps["react-native-nitro-modules"] = "^0.37.2"
+            data["dependencies"] = dict(sorted(deps.items()))
+            if not dry_run:
+                pkg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            changed.append("package.json (restored MMKV for Development Build)")
+
+        if storage_path.exists():
+            current_s = storage_path.read_text(encoding="utf-8")
+            if "createMMKV" not in current_s:
+                if not dry_run:
+                    storage_path.write_text(DEV_BUILD_STORAGE_TSX, encoding="utf-8")
+                changed.append("src/lib/storage.tsx (restored MMKV)")
+
+        for fpath, old_hook, new_hook in hook_files:
+            if fpath.exists():
+                def _swap_to_dev(src: str, _old: str = old_hook, _new: str = new_hook) -> str:
+                    if _new not in src:
+                        return src
+                    src = src.replace(
+                        f"import {{ storage, {_new} }} from '../storage';",
+                        f"import {{ {_old} }} from 'react-native-mmkv';\nimport {{ storage }} from '../storage';",
+                    )
+                    src = src.replace(_new, _old)
+                    return src
+
+                if update_file(fpath, _swap_to_dev, dry_run):
+                    changed.append(str(fpath.relative_to(ROOT)))
+
+    return changed
+
+
 def apply_config(cfg: dict[str, object], dry_run: bool) -> list[str]:
     changed: list[str] = []
 
@@ -490,6 +728,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--remove-cli-docs", action="store_true", help="Remove template cli/ and docs/ folders")
     parser.add_argument("--replace-readme", action="store_true", help="Replace README.md with README-project.md")
     parser.add_argument("--remove-self", action="store_true", help="Delete setup.py after applying")
+    parser.add_argument("--mode", choices=["dev-build", "expo-go"], help="Runtime mode: dev-build (MMKV, default) or expo-go (AsyncStorage)")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
     return parser.parse_args()
@@ -623,6 +862,19 @@ def main() -> None:
             print(red(f"Invalid {field_name}: {err}"))
             sys.exit(1)
 
+
+    if args.mode is not None:
+        runtime_mode = args.mode
+    elif interactive:
+        print()
+        print(bold("Runtime mode:"))
+        print(f"  {cyan('1')} Development Build {dim('(MMKV + Nitro — fastest, full native support) [default]')}")
+        print(f"  {cyan('2')} Expo Go           {dim('(AsyncStorage adapter — instant preview, no native rebuild)')}")
+        choice = prompt("Choose runtime mode (1 or 2)", "1")
+        runtime_mode = "expo-go" if choice.strip() == "2" else "dev-build"
+    else:
+        runtime_mode = "dev-build"
+
     if interactive:
         print()
         print(bold("Optional template cleanup:"))
@@ -648,6 +900,7 @@ def main() -> None:
         "api_url": api_url,
         "repo_url": repo_url,
         "bg_color": bg_color,
+        "mode": runtime_mode,
         "reset_git": reset_git,
         "remove_cli_docs": remove_cli_docs,
         "replace_readme": replace_readme,
@@ -667,6 +920,7 @@ def main() -> None:
         ("Version", version),
         ("API URL", api_url or "(unchanged)"),
         ("Repo URL", repo_url or "(removed)"),
+        ("Runtime Mode", "Expo Go (AsyncStorage)" if runtime_mode == "expo-go" else "Dev Build (MMKV)"),
         ("Brand BG Color", bg_color),
         ("Reset Git", "Yes" if reset_git else "No"),
         ("Remove cli/ & docs/", "Yes" if remove_cli_docs else "No"),
@@ -679,6 +933,7 @@ def main() -> None:
 
     if args.dry_run:
         changed = apply_config(cfg, dry_run=True)
+        changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
         print(yellow("DRY RUN — no files were modified."))
         print("Would update:")
         for item in changed:
@@ -690,6 +945,7 @@ def main() -> None:
         return
 
     changed = apply_config(cfg, dry_run=False)
+    changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
     print()
     print(green("✓ Setup complete!"))
     if changed:
