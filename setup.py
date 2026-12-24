@@ -832,6 +832,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--delete-other-pm-files", action="store_true", help="Remove lockfiles/configs for other package managers")
     parser.add_argument("--mode", choices=["dev-build", "expo-go"], help="Runtime mode: dev-build (MMKV, default) or expo-go (AsyncStorage)")
     parser.add_argument("--ndk-version", help="Android NDK version (e.g. 27.1.12297006) or 'auto' to use latest valid installed NDK")
+    parser.add_argument("--reanimated-cxx-dir", help="Short CMake .cxx staging dir for react-native-reanimated (fixes Windows 260-char MAX_PATH failure, e.g. D:/cxx/rnr)")
     parser.add_argument("--full", action="store_true", help="Force full first-time wizard even if already initialized")
     parser.add_argument("--status", action="store_true", help="Inspect current configuration and state without modifying files")
     parser.add_argument("--schema", action="store_true", help="Print JSON schema for --config files and exit")
@@ -879,6 +880,7 @@ def save_state(cfg: dict[str, object], dry_run: bool) -> None:
         "pm": cfg.get("pm", "pnpm"),
         "mode": cfg.get("mode", "dev-build"),
         "ndk_version": cfg.get("ndk_version", "auto"),
+        "reanimated_cxx_dir": cfg.get("reanimated_cxx_dir", ""),
     }
     STATE_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
@@ -970,6 +972,39 @@ def detect_current_ndk_setting() -> str:
         if m:
             return m.group(1).strip()
     return "auto"
+
+
+def _default_cxx_dir() -> str:
+    drive = ROOT.drive.rstrip(":\\/") if ROOT.drive else ""
+    if drive:
+        return f"{drive}:/cxx/rnr"
+    return "D:/cxx/rnr" if os.name == "nt" else "/tmp/cxx/rnr"
+
+
+def _patch_reanimated_cxx_dir(path: Path, staging_dir: str, dry_run: bool) -> bool:
+    raw = path.read_text(encoding="utf-8")
+    norm_dir = staging_dir.replace("\\", "/").strip()
+    block = (
+        "// BEGIN rn-template Reanimated CXX fix\n"
+        "subprojects {\n"
+        '  plugins.withId("com.android.library") { proj ->\n'
+        '    if (proj.name == "react-native-reanimated") {\n'
+        f'      proj.android.externalNativeBuild.cmake.buildStagingDirectory = file("{norm_dir}")\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "// END rn-template Reanimated CXX fix"
+    )
+    marker_re = r"// BEGIN rn-template Reanimated CXX fix.*?// END rn-template Reanimated CXX fix"
+    if re.search(marker_re, raw, re.DOTALL):
+        new_raw = re.sub(marker_re, block, raw, flags=re.DOTALL)
+    else:
+        new_raw = raw.rstrip() + "\n\n" + block + "\n"
+    if new_raw != raw:
+        if not dry_run:
+            path.write_text(new_raw, encoding="utf-8")
+        return True
+    return False
 
 
 def _patch_root_build_gradle(path: Path, resolved: str, resolved_path: Optional[str], dry_run: bool) -> bool:
@@ -1082,7 +1117,7 @@ def _patch_app_build_gradle(path: Path, resolved: str, resolved_path: Optional[s
     return False
 
 
-def apply_ndk_version(ndk_version: str, dry_run: bool, run_prebuild: bool = False, pm: str = "pnpm") -> list[str]:
+def apply_ndk_version(ndk_version: str, dry_run: bool, run_prebuild: bool = False, pm: str = "pnpm", reanimated_cxx_dir: str = "") -> list[str]:
     changed: list[str] = []
     target = ndk_version.strip() or "auto"
     info = detect_installed_ndks()
@@ -1131,6 +1166,10 @@ def apply_ndk_version(ndk_version: str, dry_run: bool, run_prebuild: bool = Fals
     if build_gradle.exists():
         if _patch_root_build_gradle(build_gradle, resolved, resolved_path, dry_run):
             changed.append(f"android/build.gradle (allprojects/subprojects NDK override={resolved})")
+
+    if reanimated_cxx_dir.strip() and build_gradle.exists():
+        if _patch_reanimated_cxx_dir(build_gradle, reanimated_cxx_dir, dry_run):
+            changed.append(f"android/build.gradle (Reanimated CXX stagingDir={reanimated_cxx_dir})")
 
     return changed
 
@@ -1249,6 +1288,14 @@ def run_category_menu(args: argparse.Namespace) -> None:
             cfg["ndk_version"] = entered.strip() or "auto"
             if not (ROOT / "android").exists():
                 cfg["run_prebuild"] = prompt_bool("android/ folder not found. Run prebuild:development first to inject ndkVersion & ndkPath?", True)
+            print()
+            print(yellow("  ⚠ Windows MAX_PATH Warning: react-native-reanimated CMake/Ninja builds can fail with"))
+            print(yellow("    `ninja: error: mkdir(...): No such file or directory` if your project path exceeds 260 chars."))
+            if prompt_bool("Add optional Reanimated short .cxx staging dir fix to android/build.gradle?", os.name == "nt"):
+                cfg["reanimated_cxx_dir"] = prompt("Short .cxx staging directory", _default_cxx_dir())
+            else:
+                cfg["reanimated_cxx_dir"] = ""
+                print(yellow("  ! Skipped. If Ninja fails on Windows, re-run Category 7, use `subst Z: <repo>`, or see TROUBLESHOOTING.md."))
         elif choice == "8":
             print(f"\n{bold('Template Cleanup')}")
             cfg["reset_git"] = prompt_bool("Reset .git history and initialize a fresh repo?", False)
@@ -1273,7 +1320,7 @@ def run_category_menu(args: argparse.Namespace) -> None:
             if choice == "6":
                 changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
             if choice == "7":
-                changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=True))
+                changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=True, reanimated_cxx_dir=str(cfg.get("reanimated_cxx_dir", ""))))
             if choice == "9":
                 changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=True))
             print(yellow("\nDRY RUN — would update:"))
@@ -1291,7 +1338,7 @@ def run_category_menu(args: argparse.Namespace) -> None:
         if choice == "6":
             changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
         if choice == "7":
-            changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False, run_prebuild=bool(cfg.get("run_prebuild", False)), pm=str(cfg["pm"])))
+            changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False, run_prebuild=bool(cfg.get("run_prebuild", False)), pm=str(cfg["pm"]), reanimated_cxx_dir=str(cfg.get("reanimated_cxx_dir", ""))))
         if choice == "9":
             changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=False))
         save_state(cfg, dry_run=False)
@@ -1545,7 +1592,9 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
     ndk_version = args.ndk_version or detect_current_ndk_setting()
     cfg["ndk_version"] = ndk_version
-    changed.extend(apply_ndk_version(ndk_version, dry_run=False))
+    reanimated_cxx_dir = args.reanimated_cxx_dir or ""
+    cfg["reanimated_cxx_dir"] = reanimated_cxx_dir
+    changed.extend(apply_ndk_version(ndk_version, dry_run=False, reanimated_cxx_dir=reanimated_cxx_dir))
     ai_docs_mode = args.ai_docs or "init"
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=False))
     save_state(cfg, dry_run=False)
@@ -1599,6 +1648,7 @@ CONFIG_SCHEMA = {
         "pm": {"type": "string", "enum": ["pnpm", "npm", "yarn", "bun"]},
         "mode": {"type": "string", "enum": ["dev-build", "expo-go"]},
         "ndk_version": {"type": "string", "description": "Android NDK version or 'auto' to detect valid installed NDK"},
+        "reanimated_cxx_dir": {"type": "string", "description": "Short staging dir for react-native-reanimated CMake build (fixes Windows MAX_PATH)"},
         "delete_other_pm_files": {"type": "boolean"},
         "reset_git": {"type": "boolean"},
         "remove_cli_docs": {"type": "boolean"},
@@ -1898,7 +1948,9 @@ def apply_config_file(args: argparse.Namespace) -> None:
     changed.extend(apply_package_manager(pm, delete_other_pm, dry_run=args.dry_run))
     ndk_version = str(raw.get("ndk_version", args.ndk_version if args.ndk_version is not None else detect_current_ndk_setting()))
     cfg["ndk_version"] = ndk_version
-    changed.extend(apply_ndk_version(ndk_version, dry_run=args.dry_run))
+    reanimated_cxx_dir = str(raw.get("reanimated_cxx_dir", args.reanimated_cxx_dir or ""))
+    cfg["reanimated_cxx_dir"] = reanimated_cxx_dir
+    changed.extend(apply_ndk_version(ndk_version, dry_run=args.dry_run, reanimated_cxx_dir=reanimated_cxx_dir))
     ai_docs_mode = str(raw.get("ai_docs", args.ai_docs if args.ai_docs is not None else "init"))
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=args.dry_run))
     save_state(cfg, dry_run=args.dry_run)
@@ -1968,6 +2020,7 @@ def main() -> None:
             "remove_cli_docs",
             "replace_readme",
             "ndk_version",
+            "reanimated_cxx_dir",
             "ai_docs",
             "yes",
             "full",

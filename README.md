@@ -189,3 +189,24 @@ MIT © 2026 **Sameer**
 <img src="https://capsule-render.vercel.app/api?type=waving&height=110&color=0:0891B2,50:312E81,100:0E1629&section=footer" alt="Footer wave" width="100%" />
 
 </div>
+
+## Documentation & Edge-Case Guides
+
+| Guide | What It Covers |
+| :--- | :--- |
+| **[`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md)** | Every Windows, Android, NDK, `MAX_PATH`, slow Gradle build, `adb`, Expo Go, dark-mode status bar, CI, and Jest edge case with step-by-step fixes. |
+| **[`AGENTS.md`](./AGENTS.md)** | Universal instructions for AI coding agents (Claude, Codex, Cursor, Copilot, Gemini, Windsurf, Aider) plus `setup.py` orchestrator usage. |
+| **`.ai/human/`** | Human-authored rules, goals, and ADRs (**highest authority** — never overwritten if `status: human-authored`). |
+| **`.ai/agent/`** | Agent-maintained token-efficient docs (`INDEX.md`, `handoff.md`, `architecture.md`, `plan.md`, `changelog.md`) kept 1:1 with the codebase. |
+| **[`docs/src/content/docs/getting-started/setup-wizard.md`](./docs/src/content/docs/getting-started/setup-wizard.md)** | Complete reference for `setup.py` prompts, categorized menu, package managers, and CLI flags. |
+
+### Quick `setup.py` Orchestrator Commands
+
+```bash
+python3 setup.py                                        # First time: full wizard; later: categorized menu (1-10)
+python3 setup.py --status --json                        # Inspect config, PM, runtime mode, NDK, and .ai/ docs
+python3 setup.py --ndk-version auto --yes               # Auto-detect valid NDK (skips broken folders) & patch Gradle
+python3 setup.py --reanimated-cxx-dir D:/cxx/rnr --yes  # Fix Windows 260-char MAX_PATH Ninja error in Reanimated
+python3 setup.py --ai-docs bootstrap --yes --json       # Update live .ai/agent/ docs & draft unset .ai/human/ docs
+python3 setup.py --config setup.json --preset full --yes --json
+```
