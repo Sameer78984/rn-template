@@ -10,7 +10,7 @@ export function StyleScreen() {
   return (
     <>
       <FocusAwareStatusBar />
-      <ScrollView className="px-4">
+      <ScrollView className="flex-1 bg-white px-4 dark:bg-charcoal-950">
         <SafeAreaView className="flex-1">
           <Typography />
           <Colors />

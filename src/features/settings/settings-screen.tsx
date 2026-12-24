@@ -25,7 +25,7 @@ export function SettingsScreen() {
     <>
       <FocusAwareStatusBar />
 
-      <ScrollView>
+      <ScrollView className="flex-1 bg-white dark:bg-charcoal-950">
         <View className="flex-1 px-4 pt-16">
           <Text className="text-xl font-bold">
             {translate('settings.title')}

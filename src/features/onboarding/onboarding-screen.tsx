@@ -1,3 +1,4 @@
+import Env from 'env';
 import { useRouter } from 'expo-router';
 import * as React from 'react';
 
@@ -15,16 +16,16 @@ export function OnboardingScreen() {
   const [_, setIsFirstTime] = useIsFirstTime();
   const router = useRouter();
   return (
-    <View className="flex h-full items-center justify-center">
+    <View className="flex h-full items-center justify-center bg-white dark:bg-charcoal-950">
       <FocusAwareStatusBar />
       <View className="w-full flex-1">
         <Cover />
       </View>
       <View className="justify-end">
         <Text className="my-3 text-center text-5xl font-bold">
-          Obytes Starter
+          {Env.EXPO_PUBLIC_NAME}
         </Text>
-        <Text className="mb-2 text-center text-lg text-gray-600">
+        <Text className="mb-2 text-center text-lg text-neutral-600 dark:text-neutral-300">
           The right way to build your mobile app
         </Text>
 

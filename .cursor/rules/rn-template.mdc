@@ -1,0 +1,17 @@
+---
+description: Rules and setup orchestrator conventions for rn-template (Expo SDK 58)
+globs: "**/*"
+alwaysApply: true
+---
+
+# rn-template Rules
+
+- Read `AGENTS.md` for full architecture, patterns, and setup orchestrator details.
+- Always configure project identity, package manager, and cleanup via `python3 setup.py` (`--status --json`, `--schema`, `--config <file.json> --yes --json`, `--preset full`, `--install`, `--verify`, `--dry-run`, `--full`).
+- Use `@/` imports everywhere.
+- Import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, and `useIsFocused` from `expo-router`.
+- Import `SafeAreaView` from `react-native-safe-area-context` (or `@/components/ui`).
+- Guard `SplashScreen.setOptions()` with `!isRunningInExpoGo()` from `expo`.
+- Always access persistence through `@/lib/storage` (auto-selects AsyncStorage in Expo Go, MMKV in native/prod builds).
+- Use TanStack Form + Zod for forms and async `render()` / `setup()` in RNTL v14 tests.
+- Follow Conventional Commits and verify with `type-check`, `lint`, `lint:translations`, and `test`.

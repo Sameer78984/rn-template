@@ -1,13 +1,14 @@
-import type { Theme } from '@react-navigation/native';
 import {
   DarkTheme as _DarkTheme,
   DefaultTheme,
-} from '@react-navigation/native';
+} from 'expo-router';
 import { useUniwind } from 'uniwind';
 
 import colors from '@/components/ui/colors';
 
-const DarkTheme: Theme = {
+type AppTheme = typeof DefaultTheme;
+
+const DarkTheme: AppTheme = {
   ..._DarkTheme,
   colors: {
     ..._DarkTheme.colors,
@@ -19,12 +20,15 @@ const DarkTheme: Theme = {
   },
 };
 
-const LightTheme: Theme = {
+const LightTheme: AppTheme = {
   ...DefaultTheme,
   colors: {
     ...DefaultTheme.colors,
     primary: colors.primary[400],
     background: colors.white,
+    text: colors.neutral[900],
+    border: colors.neutral[200],
+    card: colors.white,
   },
 };
 

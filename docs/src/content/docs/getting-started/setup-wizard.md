@@ -1,6 +1,6 @@
 ---
 title: Interactive Setup Wizard (setup.py)
-description: Complete reference for every prompt, CLI flag, package manager option, and file modified by setup.py.
+description: Complete reference for every prompt, categorized menu option, CLI flag, package manager option, and file modified by setup.py.
 ---
 
 `setup.py` is a **zero-dependency Python 3 script** that configures `rn-template` interactively from your terminal. It stays permanently in the repository so you can re-run it safely whenever needed.
@@ -18,6 +18,29 @@ Preview changes without modifying any files:
 ```bash
 python3 setup.py --dry-run
 ```
+
+Force the full sequential wizard even after initialization:
+
+```bash
+python3 setup.py --full
+```
+
+## First-Time vs Subsequent Launches
+
+`setup.py` tracks whether your project has already been initialized in `.rn-template.json`:
+
+- **First-time launch** (no `.rn-template.json`, or `--full`): Runs the full sequential wizard showing every prompt in order, then saves `.rn-template.json` when you apply changes.
+- **Subsequent launches** (`.rn-template.json` exists, no CLI overrides): Opens a **categorized Configuration Menu** displaying your current values so you can update only what you want:
+  1. **App Identity** — Display name, slug, version, and URL scheme
+  2. **Store & Bundle IDs** — Android package name and iOS bundle identifier
+  3. **Expo / EAS Config** — Expo account owner and EAS Project ID
+  4. **Env & Branding** — API base URL, GitHub repo URL, and splash/adaptive icon background color
+  5. **Package Manager** — Switch between `pnpm`, `npm`, `yarn`, and `bun`, and optionally delete other PM files
+  6. **Template Cleanup** — Reset `.git`, remove `cli/` & `docs/`, or swap `README.md`
+  7. **Run Full Wizard** — Walk through all options in sequence again
+  0. **Exit**
+
+Passing CLI override flags (for example, `--name`, `--package`, `--pm`, `--yes`, or `--full`) bypasses the category menu and runs the full wizard directly.
 
 ## What `setup.py` Prompts For
 
@@ -78,4 +101,34 @@ python3 setup.py \
   --yes
 ```
 
-Available flags: `--name`, `--slug`, `--package`, `--bundle-id`, `--scheme`, `--owner`, `--eas-project-id`, `--version`, `--api-url`, `--repo-url`, `--bg-color`, `--pm`, `--delete-other-pm-files`, `--mode`, `--reset-git`, `--remove-cli-docs`, `--replace-readme`, `--dry-run`, and `-y`/`--yes`.
+Available flags: `--name`, `--slug`, `--package`, `--bundle-id`, `--scheme`, `--owner`, `--eas-project-id`, `--version`, `--api-url`, `--repo-url`, `--bg-color`, `--pm`, `--delete-other-pm-files`, `--mode`, `--reset-git`, `--remove-cli-docs`, `--replace-readme`, `--full`, `--status`, `--schema`, `--config`, `--preset`, `--install`, `--verify`, `--json`, `--dry-run`, and `-y`/`--yes`.
+
+## Agentic & Orchestrator Mode
+
+`setup.py` can be driven end-to-end by any AI coding agent or CI pipeline:
+
+```bash
+# Inspect current project config & state as JSON
+python3 setup.py --status --json
+
+# Print JSON schema for --config files
+python3 setup.py --schema
+
+# Apply configuration from a JSON file and run install + verify
+python3 setup.py --config setup.json --preset full --yes --json
+
+# Preview a JSON config without modifying files
+python3 setup.py --config setup.json --dry-run --json
+```
+
+Orchestrator flags:
+
+- `--status` — Show current project configuration, active package manager, Node version, and initialization state.
+- `--schema` — Print the JSON schema for `--config` files.
+- `--config <path>` — Apply configuration values from a JSON file.
+- `--preset {minimal,standard,full}` — `full` automatically enables `--install` and `--verify`.
+- `--install` — Run the active package manager's install command after updating files.
+- `--verify` — Run `type-check`, `lint`, `lint:translations`, and `test` after updating files.
+- `--json` — Emit machine-readable JSON output for agents and automation.
+
+Repository agent guidance is included in `AGENTS.md`, `claude.md`, `.github/copilot-instructions.md`, and `.cursor/rules/rn-template.mdc`.

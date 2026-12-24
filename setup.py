@@ -831,13 +831,183 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pm", choices=["pnpm", "npm", "yarn", "bun"], help="Preferred package manager")
     parser.add_argument("--delete-other-pm-files", action="store_true", help="Remove lockfiles/configs for other package managers")
     parser.add_argument("--mode", choices=["dev-build", "expo-go"], help="Runtime mode: dev-build (MMKV, default) or expo-go (AsyncStorage)")
+    parser.add_argument("--full", action="store_true", help="Force full first-time wizard even if already initialized")
+    parser.add_argument("--status", action="store_true", help="Inspect current configuration and state without modifying files")
+    parser.add_argument("--schema", action="store_true", help="Print JSON schema for --config files and exit")
+    parser.add_argument("--config", help="Path to a JSON config file to apply non-interactively")
+    parser.add_argument("--preset", choices=["minimal", "standard", "full"], help="Orchestrator preset (full enables --install and --verify)")
+    parser.add_argument("--install", action="store_true", help="Run package manager install after applying changes")
+    parser.add_argument("--verify", action="store_true", help="Run type-check, lint, lint:translations, and test after applying changes")
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output for agents and CI")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
     return parser.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
+
+STATE_FILE = ROOT / ".rn-template.json"
+
+
+def load_state() -> Optional[dict[str, object]]:
+    if not STATE_FILE.exists():
+        return None
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def save_state(cfg: dict[str, object], dry_run: bool) -> None:
+    if dry_run:
+        return
+    payload = {
+        "initialized": True,
+        "name": cfg.get("name"),
+        "slug": cfg.get("slug"),
+        "package": cfg.get("package"),
+        "bundle_id": cfg.get("bundle_id"),
+        "scheme": cfg.get("scheme"),
+        "owner": cfg.get("owner"),
+        "eas_project_id": cfg.get("eas_project_id"),
+        "version": cfg.get("version"),
+        "api_url": cfg.get("api_url"),
+        "repo_url": cfg.get("repo_url"),
+        "bg_color": cfg.get("bg_color"),
+        "pm": cfg.get("pm", "pnpm"),
+    }
+    STATE_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def detect_current_pm() -> str:
+    pkg_json = ROOT / "package.json"
+    if pkg_json.exists():
+        try:
+            data = json.loads(pkg_json.read_text(encoding="utf-8"))
+            pm_field = str(data.get("packageManager", ""))
+            for name in ("pnpm", "npm", "yarn", "bun"):
+                if pm_field.startswith(f"{name}@"):
+                    return name
+        except json.JSONDecodeError:
+            pass
+    return "pnpm"
+
+
+def run_category_menu(args: argparse.Namespace) -> None:
+    """Interactive categorized menu shown on subsequent launches after first-time setup."""
+    while True:
+        current = detect_current_values()
+        current_pm = detect_current_pm()
+
+        print()
+        print(bold(cyan("╔══════════════════════════════════════════════════════╗")))
+        print(bold(cyan("║         rn-template Configuration Menu               ║")))
+        print(bold(cyan("╚══════════════════════════════════════════════════════╝")))
+        print(dim(f"Project already initialized ({STATE_FILE.name} found). Pick a category:\n"))
+
+        id_info = f"({current['name']}, {current['slug']}, v{current['version']}, {current['scheme']}://)"
+        pkg_info = f"({current['package']} / {current['bundle_id']})"
+        eas_info = f"(owner: {current['owner'] or 'none'}, project: {current['eas_project_id'] or 'unset'})"
+        env_info = f"(API: {current['api_url']}, bg: {current['bg_color']})"
+        print(f"  {cyan('1')} {bold('App Identity')}        {dim(id_info)}")
+        print(f"  {cyan('2')} {bold('Store & Bundle IDs')}  {dim(pkg_info)}")
+        print(f"  {cyan('3')} {bold('Expo / EAS Config')}   {dim(eas_info)}")
+        print(f"  {cyan('4')} {bold('Env & Branding')}      {dim(env_info)}")
+        print(f"  {cyan('5')} {bold('Package Manager')}     {dim(f'(current: {current_pm})')}")
+        print(f"  {cyan('6')} {bold('Template Cleanup')}    {dim('(reset .git, remove cli/docs, swap README)')}")
+        print(f"  {cyan('7')} {bold('Run Full Wizard')}     {dim('(show all options in sequence)')}")
+        print(f"  {cyan('0')} {bold('Exit')}")
+        print()
+
+        choice = prompt("Select a category (0-7)", "0")
+        if choice == "0":
+            print(dim("Goodbye!"))
+            return
+        if choice == "7":
+            run_full_wizard(args)
+            return
+
+        cfg: dict[str, object] = {
+            **current,
+            "mode": "auto",
+            "pm": current_pm,
+            "delete_other_pm": False,
+            "reset_git": False,
+            "remove_cli_docs": False,
+            "replace_readme": False,
+        }
+
+        if choice == "1":
+            print(f"\n{bold('App Identity')}")
+            name = prompt("App display name", current["name"])
+            slug = prompt("Expo slug / package.json name", slugify(name), validate_slug)
+            scheme = prompt("Deep-link URL scheme", schemify(name), validate_scheme)
+            version = prompt("App version", current["version"], validate_semver)
+            cfg.update({"name": name, "slug": slug, "scheme": scheme, "version": version})
+        elif choice == "2":
+            print(f"\n{bold('Store & Bundle IDs')}")
+            package = prompt("Android package name", current["package"], validate_package_id)
+            bundle_id = prompt("iOS bundle identifier", package, validate_package_id)
+            cfg.update({"package": package, "bundle_id": bundle_id})
+        elif choice == "3":
+            print(f"\n{bold('Expo / EAS Config')}")
+            owner = prompt("Expo account owner (username or org)", current["owner"], allow_empty=True)
+            eas_project_id = prompt(
+                "EAS Project ID (leave blank to run `eas init` later)",
+                current["eas_project_id"],
+                validate_uuid_or_empty,
+                allow_empty=True,
+            )
+            cfg.update({"owner": owner, "eas_project_id": eas_project_id})
+        elif choice == "4":
+            print(f"\n{bold('Environment & Branding')}")
+            api_url = prompt("API base URL (.env EXPO_PUBLIC_API_URL)", current["api_url"], validate_url_or_empty, allow_empty=True)
+            repo_url = prompt("GitHub repository URL (optional)", current["repo_url"], validate_url_or_empty, allow_empty=True)
+            bg_color = prompt("Splash & adaptive icon background color", current["bg_color"], validate_hex_color)
+            cfg.update({"api_url": api_url, "repo_url": repo_url, "bg_color": bg_color})
+        elif choice == "5":
+            print(f"\n{bold('Package Manager')}")
+            pm_map = {"1": "pnpm", "2": "npm", "3": "yarn", "4": "bun"}
+            default_idx = {"pnpm": "1", "npm": "2", "yarn": "3", "bun": "4"}.get(current_pm, "1")
+            print(f"  {cyan('1')} pnpm  {cyan('2')} npm  {cyan('3')} yarn  {cyan('4')} bun")
+            pm_pick = prompt("Choose package manager (1-4)", default_idx)
+            pm = pm_map.get(pm_pick.strip(), current_pm)
+            delete_others = prompt_bool(f"Delete config/lock files for package managers other than {pm}?", False)
+            cfg.update({"pm": pm, "delete_other_pm": delete_others})
+        elif choice == "6":
+            print(f"\n{bold('Template Cleanup')}")
+            cfg["reset_git"] = prompt_bool("Reset .git history and initialize a fresh repo?", False)
+            cfg["remove_cli_docs"] = prompt_bool("Remove template cli/ and docs/ directories?", False)
+            cfg["replace_readme"] = prompt_bool("Replace README.md with README-project.md?", False)
+        else:
+            print(red("  ✗ Please enter a number from 0 to 7."))
+            continue
+
+        if args.dry_run:
+            changed = apply_config(cfg, dry_run=True)
+            if choice == "5":
+                changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
+            print(yellow("\nDRY RUN — would update:"))
+            for item in changed or ["(no changes)"]:
+                print(f"  • {item}")
+            continue
+
+        if not prompt_bool("Apply these changes?", True):
+            print(yellow("Skipped."))
+            continue
+
+        changed = apply_config(cfg, dry_run=False)
+        if choice == "5":
+            changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+        save_state(cfg, dry_run=False)
+        print(green("\n✓ Updated!"))
+        for item in changed:
+            print(f"  {green('•')} {item}")
+        if not prompt_bool("Configure another category?", False):
+            break
+
+
+def run_full_wizard(args: argparse.Namespace) -> None:
     current = detect_current_values()
 
     print()
@@ -1075,6 +1245,16 @@ def main() -> None:
     changed = apply_config(cfg, dry_run=False)
     changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
     changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+    save_state(cfg, dry_run=False)
+    do_install = bool(args.install or args.preset == "full")
+    do_verify = bool(args.verify or args.preset == "full")
+    actions = run_orchestrator_actions(str(cfg["pm"]), do_install, do_verify, dry_run=False)
+    if args.json:
+        all_ok = all(a["ok"] for a in actions)
+        print(json.dumps({"ok": all_ok, "dry_run": False, "changed": changed, "actions": actions, "config": cfg}, indent=2))
+        if not all_ok:
+            sys.exit(1)
+        return
     print()
     print(green("✓ Setup complete!"))
     if changed:
@@ -1096,6 +1276,252 @@ def main() -> None:
     print(f"  {'3' if not eas_project_id else '2'}. {cyan(prebuild_cmd.ljust(32))} {dim('# optional: native dev build (Expo Go works directly!)')}")
     print(f"  {'4' if not eas_project_id else '3'}. {cyan(start_cmd.ljust(32))} {dim('# start Metro bundler')}")
     print()
+
+
+CONFIG_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "name": {"type": "string", "description": "App display name"},
+        "slug": {"type": "string", "description": "Expo slug and package.json name (kebab-case)"},
+        "package": {"type": "string", "description": "Android package name (reverse-DNS)"},
+        "bundle_id": {"type": "string", "description": "iOS bundle identifier (reverse-DNS)"},
+        "scheme": {"type": "string", "description": "Deep-link URL scheme"},
+        "owner": {"type": "string", "description": "Expo account owner or org"},
+        "eas_project_id": {"type": "string", "description": "EAS Project ID UUID or empty string"},
+        "version": {"type": "string", "description": "Semver app version"},
+        "api_url": {"type": "string", "description": "EXPO_PUBLIC_API_URL in .env"},
+        "repo_url": {"type": "string", "description": "GitHub repository URL or empty string"},
+        "bg_color": {"type": "string", "description": "6-digit hex splash/adaptive icon background"},
+        "pm": {"type": "string", "enum": ["pnpm", "npm", "yarn", "bun"]},
+        "mode": {"type": "string", "enum": ["dev-build", "expo-go"]},
+        "delete_other_pm_files": {"type": "boolean"},
+        "reset_git": {"type": "boolean"},
+        "remove_cli_docs": {"type": "boolean"},
+        "replace_readme": {"type": "boolean"},
+        "install": {"type": "boolean"},
+        "verify": {"type": "boolean"},
+    },
+}
+
+
+def get_status_payload() -> dict[str, object]:
+    current = detect_current_values()
+    state = load_state()
+    pm = detect_current_pm()
+    return {
+        "initialized": bool(state),
+        "state_file": str(STATE_FILE.name),
+        "package_manager": pm,
+        "runtime_storage": "auto (Expo Go: AsyncStorage, Native/Prod: MMKV)",
+        "config": current,
+        "node_version": subprocess.run(
+            ["node", "-v"], cwd=ROOT, text=True, capture_output=True, check=False
+        ).stdout.strip()
+        if shutil.which("node")
+        else None,
+    }
+
+
+def run_step(cmd: list[str], label: str) -> dict[str, object]:
+    res = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
+    return {
+        "step": label,
+        "command": " ".join(cmd),
+        "ok": res.returncode == 0,
+        "returncode": res.returncode,
+        "stdout_tail": res.stdout[-800:] if res.stdout else "",
+        "stderr_tail": res.stderr[-800:] if res.stderr else "",
+    }
+
+
+def run_orchestrator_actions(pm: str, do_install: bool, do_verify: bool, dry_run: bool) -> list[dict[str, object]]:
+    results: list[dict[str, object]] = []
+    pm_info = PM_CONFIG[pm]
+    run_base = pm_info["run_prefix"].strip().split()
+    if do_install:
+        install_cmd = pm_info["install_cmd"].split()
+        if dry_run:
+            results.append({"step": "install", "command": " ".join(install_cmd), "ok": True, "dry_run": True})
+        else:
+            results.append(run_step(install_cmd, "install"))
+    if do_verify:
+        for script in ("type-check", "lint", "lint:translations", "test"):
+            cmd = [*run_base, script]
+            if dry_run:
+                results.append({"step": f"verify:{script}", "command": " ".join(cmd), "ok": True, "dry_run": True})
+            else:
+                res = run_step(cmd, f"verify:{script}")
+                results.append(res)
+                if not res["ok"]:
+                    break
+    return results
+
+
+def apply_config_file(args: argparse.Namespace) -> None:
+    cfg_path = Path(args.config)
+    if not cfg_path.exists():
+        msg = f"Config file not found: {cfg_path}"
+        if args.json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print(red(msg))
+        sys.exit(1)
+
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        msg = "Config JSON must be an object."
+        if args.json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print(red(msg))
+        sys.exit(1)
+
+    current = detect_current_values()
+    name = str(raw.get("name", args.name if args.name is not None else current["name"]))
+    slug = str(raw.get("slug", args.slug if args.slug is not None else slugify(name)))
+    package = str(raw.get("package", args.package if args.package is not None else current["package"]))
+    bundle_id = str(raw.get("bundle_id", args.bundle_id if args.bundle_id is not None else package))
+    scheme = str(raw.get("scheme", args.scheme if args.scheme is not None else schemify(name)))
+    owner = str(raw.get("owner", args.owner if args.owner is not None else current["owner"]))
+    eas_project_id = str(raw.get("eas_project_id", args.eas_project_id if args.eas_project_id is not None else current["eas_project_id"]))
+    version = str(raw.get("version", args.version if args.version is not None else current["version"]))
+    api_url = str(raw.get("api_url", args.api_url if args.api_url is not None else current["api_url"]))
+    repo_url = str(raw.get("repo_url", args.repo_url if args.repo_url is not None else current["repo_url"]))
+    bg_color = str(raw.get("bg_color", args.bg_color if args.bg_color is not None else current["bg_color"]))
+    pm = str(raw.get("pm", args.pm if args.pm is not None else detect_current_pm()))
+    mode = str(raw.get("mode", args.mode if args.mode is not None else "dev-build"))
+    delete_other_pm = bool(raw.get("delete_other_pm_files", args.delete_other_pm_files))
+    reset_git = bool(raw.get("reset_git", args.reset_git))
+    remove_cli_docs = bool(raw.get("remove_cli_docs", args.remove_cli_docs))
+    replace_readme = bool(raw.get("replace_readme", args.replace_readme))
+    do_install = bool(raw.get("install", args.install or args.preset == "full"))
+    do_verify = bool(raw.get("verify", args.verify or args.preset == "full"))
+
+    for field_name, val, fn in [
+        ("slug", slug, validate_slug),
+        ("package", package, validate_package_id),
+        ("bundle_id", bundle_id, validate_package_id),
+        ("scheme", scheme, validate_scheme),
+        ("eas_project_id", eas_project_id, validate_uuid_or_empty),
+        ("version", version, validate_semver),
+        ("api_url", api_url, validate_url_or_empty),
+        ("repo_url", repo_url, validate_url_or_empty),
+        ("bg_color", bg_color, validate_hex_color),
+    ]:
+        err = fn(val)
+        if err:
+            if args.json:
+                print(json.dumps({"ok": False, "error": f"Invalid {field_name}: {err}"}))
+            else:
+                print(red(f"Invalid {field_name}: {err}"))
+            sys.exit(1)
+
+    if pm not in PM_CONFIG:
+        msg = f"Invalid pm: {pm}"
+        if args.json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print(red(msg))
+        sys.exit(1)
+
+    cfg: dict[str, object] = {
+        "name": name,
+        "slug": slug,
+        "package": package,
+        "bundle_id": bundle_id,
+        "scheme": scheme,
+        "owner": owner,
+        "eas_project_id": eas_project_id,
+        "version": version,
+        "api_url": api_url,
+        "repo_url": repo_url,
+        "bg_color": bg_color,
+        "mode": mode,
+        "pm": pm,
+        "delete_other_pm": delete_other_pm,
+        "reset_git": reset_git,
+        "remove_cli_docs": remove_cli_docs,
+        "replace_readme": replace_readme,
+    }
+
+    changed = apply_config(cfg, dry_run=args.dry_run)
+    changed.extend(apply_runtime_mode(mode, dry_run=args.dry_run))
+    changed.extend(apply_package_manager(pm, delete_other_pm, dry_run=args.dry_run))
+    save_state(cfg, dry_run=args.dry_run)
+    actions = run_orchestrator_actions(pm, do_install, do_verify, args.dry_run)
+    all_ok = all(a["ok"] for a in actions)
+
+    if args.json:
+        print(json.dumps({
+            "ok": all_ok,
+            "dry_run": args.dry_run,
+            "changed": changed,
+            "actions": actions,
+            "config": cfg,
+        }, indent=2))
+    else:
+        print(yellow("DRY RUN — no files were modified.") if args.dry_run else green("✓ Orchestrator setup complete!"))
+        for item in changed:
+            print(f"  • {item}")
+        for act in actions:
+            status = green("OK") if act["ok"] else red("FAILED")
+            print(f"  [{status}] {act['step']}: {act['command']}")
+    if not all_ok:
+        sys.exit(1)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.schema:
+        print(json.dumps(CONFIG_SCHEMA, indent=2))
+        return
+    if args.status:
+        payload = get_status_payload()
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(bold("rn-template status"))
+            print(f"  Initialized:      {payload['initialized']}")
+            print(f"  Package manager:  {payload['package_manager']}")
+            print(f"  Node.js:          {payload['node_version'] or 'not found'}")
+            print(f"  Storage:          {payload['runtime_storage']}")
+            cfg = payload["config"]
+            assert isinstance(cfg, dict)
+            for k, v in cfg.items():
+                print(f"  {k.ljust(17)} {v}")
+        return
+    if args.config:
+        apply_config_file(args)
+        return
+    has_cli_overrides = any(
+        getattr(args, attr, None) not in (None, False)
+        for attr in (
+            "name",
+            "slug",
+            "package",
+            "bundle_id",
+            "scheme",
+            "owner",
+            "eas_project_id",
+            "version",
+            "api_url",
+            "repo_url",
+            "bg_color",
+            "pm",
+            "mode",
+            "delete_other_pm_files",
+            "reset_git",
+            "remove_cli_docs",
+            "replace_readme",
+            "yes",
+            "full",
+        )
+    )
+    if load_state() and not has_cli_overrides:
+        run_category_menu(args)
+    else:
+        run_full_wizard(args)
 
 
 if __name__ == "__main__":
