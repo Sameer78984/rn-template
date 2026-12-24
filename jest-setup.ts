@@ -101,3 +101,15 @@ global.window = {};
 
 // @ts-expect-error
 global.window = global;
+
+// Mock AsyncStorage (used automatically when running in Expo Go)
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+    removeItem: jest.fn(async () => undefined),
+    getAllKeys: jest.fn(async () => []),
+    multiGet: jest.fn(async () => []),
+  },
+}));

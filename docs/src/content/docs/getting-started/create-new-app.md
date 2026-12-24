@@ -47,21 +47,11 @@ pnpm run prebuild:development
 pnpm start
 ```
 
-## Runtime Modes: Development Build vs Expo Go
+## Storage: Expo Go in Dev, MMKV in Production (Automatic)
 
-`rn-template` uses **MMKV** (`react-native-mmkv` + `react-native-nitro-modules`) by default for fast synchronous storage, which requires an Expo **Development Build**.
+`src/lib/storage.tsx` automatically detects the runtime environment using `expo-constants` (`ExecutionEnvironment.StoreClient`):
 
-If you want to preview and develop directly in **Expo Go** without native rebuilds, run:
+- **Expo Go (Development preview)**: Uses `@react-native-async-storage/async-storage` with an in-memory `Map` cache — never loads native MMKV, so you can preview immediately with `pnpm start`.
+- **Native / Production Builds (`prebuild` / `eas build`)**: Lazily loads native `react-native-mmkv` + `react-native-nitro-modules` for full synchronous speed and instant cold-start reads.
 
-```bash
-python3 setup.py --mode expo-go
-pnpm install
-pnpm start
-```
-
-This swaps `src/lib/storage.tsx` to an in-memory-cached **AsyncStorage** adapter, updates the three storage hooks (`useIsFirstTime`, `useSelectedTheme`, `useSelectedLanguage`), and updates `package.json` and `jest-setup.ts`. Switch back to native MMKV anytime with:
-
-```bash
-python3 setup.py --mode dev-build
-pnpm install
-```
+Always import `storage`, `getItem`, `setItem`, `removeItem`, `useStorageString`, and `useStorageBoolean` from `@/lib/storage`. No manual switching or code changes are needed before publishing.

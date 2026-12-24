@@ -504,6 +504,118 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     return changed
 
 
+
+PM_CONFIG = {
+    "pnpm": {
+        "package_manager_field": "pnpm@10.12.3",
+        "only_allow": "npx only-allow pnpm",
+        "install_cmd": "pnpm install",
+        "run_prefix": "pnpm run ",
+        "expo_prebuild": "pnpm expo prebuild",
+        "files": {
+            ".npmrc": "node-linker=hoisted\n",
+        },
+        "lockfiles": ["pnpm-lock.yaml"],
+    },
+    "npm": {
+        "package_manager_field": "npm@10.9.0",
+        "only_allow": "npx only-allow npm",
+        "install_cmd": "npm install",
+        "run_prefix": "npm run ",
+        "expo_prebuild": "npx expo prebuild",
+        "files": {
+            ".npmrc": "legacy-peer-deps=false\n",
+        },
+        "lockfiles": ["package-lock.json"],
+    },
+    "yarn": {
+        "package_manager_field": "yarn@4.6.0",
+        "only_allow": "npx only-allow yarn",
+        "install_cmd": "yarn install",
+        "run_prefix": "yarn ",
+        "expo_prebuild": "yarn expo prebuild",
+        "files": {
+            ".yarnrc.yml": "nodeLinker: node-modules\n",
+        },
+        "lockfiles": ["yarn.lock"],
+    },
+    "bun": {
+        "package_manager_field": "bun@1.2.0",
+        "only_allow": "npx only-allow bun",
+        "install_cmd": "bun install",
+        "run_prefix": "bun run ",
+        "expo_prebuild": "bunx expo prebuild",
+        "files": {
+            "bunfig.toml": "[install]\npeer = true\nauto = \"fallback\"\n",
+        },
+        "lockfiles": ["bun.lock", "bun.lockb"],
+    },
+}
+
+ALL_PM_FILES = {
+    ".npmrc",
+    ".yarnrc.yml",
+    "bunfig.toml",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+}
+
+
+def apply_package_manager(pm: str, delete_others: bool, dry_run: bool) -> list[str]:
+    """Configure package.json scripts, config files, and optionally delete other PM files."""
+    changed: list[str] = []
+    info = PM_CONFIG[pm]
+    pkg_path = ROOT / "package.json"
+
+    if pkg_path.exists():
+        raw = pkg_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        data["packageManager"] = info["package_manager_field"]
+
+        scripts = data.get("scripts", {})
+        if isinstance(scripts, dict):
+            scripts["preinstall"] = info["only_allow"]
+            scripts["prebuild"] = info["expo_prebuild"]
+            for k, v in list(scripts.items()):
+                if not isinstance(v, str):
+                    continue
+                if k in ("preinstall", "prebuild"):
+                    continue
+                # Normalize any existing pm run command to the selected package manager
+                v = re.sub(r"\b(?:pnpm run |npm run |yarn |bun run )", info["run_prefix"], v)
+                scripts[k] = v
+            data["scripts"] = scripts
+
+        new_raw = json.dumps(data, indent=2) + "\n"
+        if new_raw != raw:
+            if not dry_run:
+                pkg_path.write_text(new_raw, encoding="utf-8")
+            changed.append(f"package.json (configured for {pm})")
+
+    # Ensure selected package manager config files exist
+    keep_files = set(info["files"].keys()) | set(info["lockfiles"])
+    for rel_name, content in info["files"].items():
+        fpath = ROOT / rel_name
+        if not fpath.exists():
+            if not dry_run:
+                fpath.write_text(content, encoding="utf-8")
+            changed.append(f"created {rel_name}")
+
+    # Optionally delete files belonging to other package managers
+    if delete_others:
+        for rel_name in sorted(ALL_PM_FILES - keep_files):
+            fpath = ROOT / rel_name
+            if fpath.exists():
+                if not dry_run:
+                    fpath.unlink()
+                changed.append(f"removed {rel_name}")
+
+    return changed
+
+
 def apply_config(cfg: dict[str, object], dry_run: bool) -> list[str]:
     changed: list[str] = []
 
@@ -695,17 +807,6 @@ def apply_config(cfg: dict[str, object], dry_run: bool) -> list[str]:
                 )
         changed.append("reset .git history")
 
-    if cfg.get("remove_self"):
-        if not dry_run:
-            (ROOT / "setup.py").unlink(missing_ok=True)
-            pkg_p = ROOT / "package.json"
-            if pkg_p.exists():
-                d = json.loads(pkg_p.read_text(encoding="utf-8"))
-                if isinstance(d.get("scripts"), dict):
-                    d["scripts"].pop("setup", None)
-                pkg_p.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
-        changed.append("removed setup.py")
-
     return changed
 
 
@@ -727,7 +828,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reset-git", action="store_true", help="Reset .git history and run git init")
     parser.add_argument("--remove-cli-docs", action="store_true", help="Remove template cli/ and docs/ folders")
     parser.add_argument("--replace-readme", action="store_true", help="Replace README.md with README-project.md")
-    parser.add_argument("--remove-self", action="store_true", help="Delete setup.py after applying")
+    parser.add_argument("--pm", choices=["pnpm", "npm", "yarn", "bun"], help="Preferred package manager")
+    parser.add_argument("--delete-other-pm-files", action="store_true", help="Remove lockfiles/configs for other package managers")
     parser.add_argument("--mode", choices=["dev-build", "expo-go"], help="Runtime mode: dev-build (MMKV, default) or expo-go (AsyncStorage)")
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying files")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
@@ -863,6 +965,32 @@ def main() -> None:
             sys.exit(1)
 
 
+
+    pm_map = {"1": "pnpm", "2": "npm", "3": "yarn", "4": "bun"}
+    if args.pm is not None:
+        pm = args.pm
+    elif interactive:
+        print()
+        print(bold("Preferred package manager:"))
+        print(f"  {cyan('1')} pnpm {dim('[default — fastest with strict lockfile]')}")
+        print(f"  {cyan('2')} npm  {dim('(built into Node.js)')}")
+        print(f"  {cyan('3')} yarn {dim('(Berry config with nodeLinker: node-modules)')}")
+        print(f"  {cyan('4')} bun  {dim('(ultra-fast runtime & package manager)')}")
+        pm_choice = prompt("Choose package manager (1-4)", "1")
+        pm = pm_map.get(pm_choice.strip(), "pnpm")
+    else:
+        pm = "pnpm"
+
+    if args.delete_other_pm_files:
+        delete_other_pm = True
+    elif interactive:
+        delete_other_pm = prompt_bool(
+            f"Delete config/lock files for package managers other than {pm}?",
+            False,
+        )
+    else:
+        delete_other_pm = False
+
     if args.mode is not None:
         runtime_mode = args.mode
     elif interactive:
@@ -881,12 +1009,10 @@ def main() -> None:
         reset_git = args.reset_git or prompt_bool("Reset .git history and initialize a fresh repo?", False)
         remove_cli_docs = args.remove_cli_docs or prompt_bool("Remove template cli/ and docs/ directories?", False)
         replace_readme = args.replace_readme or prompt_bool("Replace README.md with README-project.md?", False)
-        remove_self = args.remove_self or prompt_bool("Delete setup.py after setup finishes?", False)
     else:
         reset_git = args.reset_git
         remove_cli_docs = args.remove_cli_docs
         replace_readme = args.replace_readme
-        remove_self = args.remove_self
 
     cfg: dict[str, object] = {
         "name": name,
@@ -901,10 +1027,11 @@ def main() -> None:
         "repo_url": repo_url,
         "bg_color": bg_color,
         "mode": runtime_mode,
+        "pm": pm,
+        "delete_other_pm": delete_other_pm,
         "reset_git": reset_git,
         "remove_cli_docs": remove_cli_docs,
         "replace_readme": replace_readme,
-        "remove_self": remove_self,
     }
 
     print()
@@ -920,12 +1047,12 @@ def main() -> None:
         ("Version", version),
         ("API URL", api_url or "(unchanged)"),
         ("Repo URL", repo_url or "(removed)"),
-        ("Runtime Mode", "Expo Go (AsyncStorage)" if runtime_mode == "expo-go" else "Dev Build (MMKV)"),
+        ("Package Manager", f"{pm} (delete others: {'Yes' if delete_other_pm else 'No'})"),
+        ("Runtime Mode", "Auto (Expo Go: AsyncStorage | Native/Prod: MMKV)"),
         ("Brand BG Color", bg_color),
         ("Reset Git", "Yes" if reset_git else "No"),
         ("Remove cli/ & docs/", "Yes" if remove_cli_docs else "No"),
         ("Swap README.md", "Yes" if replace_readme else "No"),
-        ("Delete setup.py", "Yes" if remove_self else "No"),
     ]
     for k, v in rows:
         print(f"  {cyan(k.ljust(20))} {v}")
@@ -934,6 +1061,7 @@ def main() -> None:
     if args.dry_run:
         changed = apply_config(cfg, dry_run=True)
         changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
+        changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
         print(yellow("DRY RUN — no files were modified."))
         print("Would update:")
         for item in changed:
@@ -946,6 +1074,7 @@ def main() -> None:
 
     changed = apply_config(cfg, dry_run=False)
     changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
+    changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
     print()
     print(green("✓ Setup complete!"))
     if changed:
@@ -957,11 +1086,15 @@ def main() -> None:
 
     print()
     print(bold("Next steps:"))
-    print(f"  1. {cyan('pnpm install')}                     {dim('# requires Node >= 22.13.0')}")
+    pm_info = PM_CONFIG[str(cfg["pm"])]
+    install_cmd = pm_info["install_cmd"]
+    prebuild_cmd = f"{pm_info['run_prefix']}prebuild:development"
+    start_cmd = f"{pm_info['run_prefix']}start"
+    print(f"  1. {cyan(install_cmd.ljust(32))} {dim('# requires Node >= 22.13.0')}")
     if not eas_project_id:
-        print(f"  2. {cyan('npx eas-cli init')}                 {dim('# link your EAS project ID')}")
-    print(f"  {'3' if not eas_project_id else '2'}. {cyan('pnpm run prebuild:development')}    {dim('# generate native android/ios dirs')}")
-    print(f"  {'4' if not eas_project_id else '3'}. {cyan('pnpm start')}                       {dim('# start Metro bundler')}")
+        print(f"  2. {cyan('npx eas-cli init'.ljust(32))} {dim('# link your EAS project ID')}")
+    print(f"  {'3' if not eas_project_id else '2'}. {cyan(prebuild_cmd.ljust(32))} {dim('# optional: native dev build (Expo Go works directly!)')}")
+    print(f"  {'4' if not eas_project_id else '3'}. {cyan(start_cmd.ljust(32))} {dim('# start Metro bundler')}")
     print()
 
 
