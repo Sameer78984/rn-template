@@ -4,11 +4,14 @@ import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { isRunningInExpoGo } from 'expo';
 import { Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import * as SystemUI from 'expo-system-ui';
 import * as React from 'react';
-import { LogBox, StyleSheet } from 'react-native';
+import { LogBox, Platform, StyleSheet } from 'react-native';
 import FlashMessage from 'react-native-flash-message';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { useThemeConfig } from '@/components/ui/use-theme-config';
 import { hydrateAuth } from '@/features/auth/use-auth-store';
 
@@ -24,8 +27,15 @@ export const unstable_settings = {
   anchor: '(app)',
 };
 
+// Silence upstream third-party Reanimated web-deps warnings on native (both
+// Metro console and LogBox) while preserving real Reanimated errors.
+configureReanimatedLogger({
+  level: ReanimatedLogLevel.error,
+  strict: false,
+});
+
 // Suppress noisy upstream third-party warnings in Expo Go; app code already
-// uses react-native-safe-area-context and omits Reanimated dependency arrays.
+// uses react-native-safe-area-context.
 LogBox.ignoreLogs([
   'SafeAreaView has been deprecated',
   '[Reanimated] Dependencies should only be used on the web',
@@ -56,6 +66,12 @@ export default function RootLayout() {
   }, []);
 
   const theme = useThemeConfig();
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'web') {
+      SystemUI.setBackgroundColorAsync(theme.colors.background).catch(() => {});
+    }
+  }, [theme.colors.background]);
 
   return (
     <Providers onLayout={onLayoutRootView} theme={theme}>
@@ -88,6 +104,7 @@ function Providers({
       // eslint-disable-next-line better-tailwindcss/no-unknown-classes
       className={theme.dark ? `dark` : undefined}
     >
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
       <KeyboardProvider>
         <ThemeProvider value={theme}>
           <APIProvider>

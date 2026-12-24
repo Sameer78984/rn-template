@@ -831,6 +831,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pm", choices=["pnpm", "npm", "yarn", "bun"], help="Preferred package manager")
     parser.add_argument("--delete-other-pm-files", action="store_true", help="Remove lockfiles/configs for other package managers")
     parser.add_argument("--mode", choices=["dev-build", "expo-go"], help="Runtime mode: dev-build (MMKV, default) or expo-go (AsyncStorage)")
+    parser.add_argument("--ndk-version", help="Android NDK version (e.g. 27.1.12297006) or 'auto' to use latest valid installed NDK")
     parser.add_argument("--full", action="store_true", help="Force full first-time wizard even if already initialized")
     parser.add_argument("--status", action="store_true", help="Inspect current configuration and state without modifying files")
     parser.add_argument("--schema", action="store_true", help="Print JSON schema for --config files and exit")
@@ -876,6 +877,8 @@ def save_state(cfg: dict[str, object], dry_run: bool) -> None:
         "repo_url": cfg.get("repo_url"),
         "bg_color": cfg.get("bg_color"),
         "pm": cfg.get("pm", "pnpm"),
+        "mode": cfg.get("mode", "dev-build"),
+        "ndk_version": cfg.get("ndk_version", "auto"),
     }
     STATE_FILE.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
@@ -894,11 +897,134 @@ def detect_current_pm() -> str:
     return "pnpm"
 
 
+def detect_current_mode() -> str:
+    state = load_state()
+    if state and state.get("mode") in ("dev-build", "expo-go"):
+        return str(state["mode"])
+    pkg_json = ROOT / "package.json"
+    if pkg_json.exists():
+        try:
+            data = json.loads(pkg_json.read_text(encoding="utf-8"))
+            deps = data.get("dependencies", {})
+            if isinstance(deps, dict) and "react-native-mmkv" in deps:
+                return "dev-build"
+            return "expo-go"
+        except json.JSONDecodeError:
+            pass
+    return "dev-build"
+
+
+
+
+def find_android_sdk() -> Optional[Path]:
+    candidates: list[Path] = []
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.append(Path(val))
+    home = Path.home()
+    candidates.extend([
+        home / "AppData" / "Local" / "Android" / "Sdk",
+        home / "Library" / "Android" / "sdk",
+        home / "Android" / "Sdk",
+    ])
+    for c in candidates:
+        if c.exists():
+            return c
+    return None
+
+
+def _ndk_sort_key(ver: str) -> tuple[int, ...]:
+    nums = [int(x) for x in re.findall(r"\d+", ver)]
+    return tuple(nums) if nums else (0,)
+
+
+def detect_installed_ndks() -> dict[str, object]:
+    sdk = find_android_sdk()
+    valid: list[str] = []
+    broken: list[str] = []
+    if sdk and (sdk / "ndk").is_dir():
+        for entry in (sdk / "ndk").iterdir():
+            if not entry.is_dir():
+                continue
+            if (entry / "source.properties").is_file():
+                valid.append(entry.name)
+            else:
+                broken.append(entry.name)
+    valid.sort(key=_ndk_sort_key, reverse=True)
+    broken.sort(key=_ndk_sort_key, reverse=True)
+    return {
+        "sdk_path": str(sdk) if sdk else None,
+        "installed_valid": valid,
+        "installed_broken": broken,
+    }
+
+
+def detect_current_ndk_setting() -> str:
+    state = load_state()
+    if state and state.get("ndk_version"):
+        return str(state["ndk_version"])
+    gp = ROOT / "android" / "gradle.properties"
+    if gp.exists():
+        m = re.search(r"^android\.ndkVersion\s*=\s*(.+)$", gp.read_text(encoding="utf-8"), re.MULTILINE)
+        if m:
+            return m.group(1).strip()
+    return "auto"
+
+
+def apply_ndk_version(ndk_version: str, dry_run: bool) -> list[str]:
+    changed: list[str] = []
+    target = ndk_version.strip() or "auto"
+    if target == "auto":
+        info = detect_installed_ndks()
+        valid = info["installed_valid"]
+        assert isinstance(valid, list)
+        if not valid:
+            return changed
+        resolved = valid[0]
+    else:
+        resolved = target
+
+    gradle_props = ROOT / "android" / "gradle.properties"
+    if gradle_props.exists():
+        raw = gradle_props.read_text(encoding="utf-8")
+        line = f"android.ndkVersion={resolved}"
+        if re.search(r"^android\.ndkVersion\s*=.*$", raw, re.MULTILINE):
+            new_raw = re.sub(r"^android\.ndkVersion\s*=.*$", line, raw, flags=re.MULTILINE)
+        else:
+            new_raw = raw.rstrip() + f"\n{line}\n"
+        if new_raw != raw:
+            if not dry_run:
+                gradle_props.write_text(new_raw, encoding="utf-8")
+            changed.append(f"android/gradle.properties (android.ndkVersion={resolved})")
+
+    build_gradle = ROOT / "android" / "build.gradle"
+    if build_gradle.exists():
+        raw = build_gradle.read_text(encoding="utf-8")
+        new_raw = re.sub(
+            r'(ndkVersion\s*=\s*findProperty\([^)]+\)\s*\?:\s*")[^"]+(")',
+            rf"\g<1>{resolved}\g<2>",
+            raw,
+        )
+        new_raw = re.sub(
+            r'(ndkVersion\s+")[0-9.]+(")',
+            rf"\g<1>{resolved}\g<2>",
+            new_raw,
+        )
+        if new_raw != raw:
+            if not dry_run:
+                build_gradle.write_text(new_raw, encoding="utf-8")
+            changed.append(f"android/build.gradle (ndkVersion={resolved})")
+
+    return changed
+
+
 def run_category_menu(args: argparse.Namespace) -> None:
     """Interactive categorized menu shown on subsequent launches after first-time setup."""
     while True:
         current = detect_current_values()
         current_pm = detect_current_pm()
+        current_mode = detect_current_mode()
 
         print()
         print(bold(cyan("╔══════════════════════════════════════════════════════╗")))
@@ -915,26 +1041,35 @@ def run_category_menu(args: argparse.Namespace) -> None:
         print(f"  {cyan('3')} {bold('Expo / EAS Config')}   {dim(eas_info)}")
         print(f"  {cyan('4')} {bold('Env & Branding')}      {dim(env_info)}")
         print(f"  {cyan('5')} {bold('Package Manager')}     {dim(f'(current: {current_pm})')}")
+        mode_label = "dev-build (MMKV)" if current_mode == "dev-build" else "expo-go (AsyncStorage)"
         ai_st = get_ai_docs_status()
         ai_info = f"(rules: {ai_st['human_rules_status']}, goals: {ai_st['human_goals_status']})"
-        print(f"  {cyan('6')} {bold('Template Cleanup')}    {dim('(reset .git, remove cli/docs, swap README)')}")
-        print(f"  {cyan('7')} {bold('AI Agent Docs')}       {dim(ai_info)}")
-        print(f"  {cyan('8')} {bold('Run Full Wizard')}     {dim('(show all options in sequence)')}")
+        ndk_setting = detect_current_ndk_setting()
+        ndk_info = detect_installed_ndks()
+        valid_ndks = ndk_info["installed_valid"]
+        assert isinstance(valid_ndks, list)
+        ndk_summary = f"(setting: {ndk_setting}, valid: {', '.join(valid_ndks) if valid_ndks else 'none'})"
+        print(f"  {cyan('6')} {bold('Runtime Mode')}        {dim(f'(current: {mode_label})')}")
+        print(f"  {cyan('7')} {bold('Android NDK')}         {dim(ndk_summary)}")
+        print(f"  {cyan('8')} {bold('Template Cleanup')}    {dim('(reset .git, remove cli/docs, swap README)')}")
+        print(f"  {cyan('9')} {bold('AI Agent Docs')}       {dim(ai_info)}")
+        print(f"  {cyan('10')} {bold('Run Full Wizard')}    {dim('(show all options in sequence)')}")
         print(f"  {cyan('0')} {bold('Exit')}")
         print()
 
-        choice = prompt("Select a category (0-8)", "0")
+        choice = prompt("Select a category (0-10)", "0")
         if choice == "0":
             print(dim("Goodbye!"))
             return
-        if choice == "8":
+        if choice == "10":
             run_full_wizard(args)
             return
 
         cfg: dict[str, object] = {
             **current,
-            "mode": "auto",
+            "mode": current_mode,
             "pm": current_pm,
+            "ndk_version": ndk_setting,
             "delete_other_pm": False,
             "reset_git": False,
             "remove_cli_docs": False,
@@ -979,11 +1114,29 @@ def run_category_menu(args: argparse.Namespace) -> None:
             delete_others = prompt_bool(f"Delete config/lock files for package managers other than {pm}?", False)
             cfg.update({"pm": pm, "delete_other_pm": delete_others})
         elif choice == "6":
+            print(f"\n{bold('Runtime Mode (Expo Go vs Native Build)')}")
+            default_mode_idx = "2" if current_mode == "expo-go" else "1"
+            print(f"  {cyan('1')} Development / Native Build {dim('(react-native-mmkv + Nitro — fastest, full native)')}")
+            print(f"  {cyan('2')} Expo Go                    {dim('(AsyncStorage adapter — instant preview, no rebuild)')}")
+            mode_pick = prompt("Choose runtime mode (1 or 2)", default_mode_idx)
+            cfg["mode"] = "expo-go" if mode_pick.strip() == "2" else "dev-build"
+        elif choice == "7":
+            print(f"\n{bold('Android NDK Configuration')}")
+            broken_ndks = ndk_info["installed_broken"]
+            assert isinstance(broken_ndks, list)
+            print(f"  SDK path:    {ndk_info['sdk_path'] or '(not detected)'}")
+            print(f"  Valid NDKs:  {', '.join(valid_ndks) if valid_ndks else '(none with source.properties)'}")
+            if broken_ndks:
+                print(yellow(f"  Broken NDKs (missing source.properties): {', '.join(broken_ndks)}"))
+            default_pick = valid_ndks[0] if (ndk_setting == "auto" and valid_ndks) else ndk_setting
+            entered = prompt("NDK version or 'auto' (uses latest valid installed)", default_pick)
+            cfg["ndk_version"] = entered.strip() or "auto"
+        elif choice == "8":
             print(f"\n{bold('Template Cleanup')}")
             cfg["reset_git"] = prompt_bool("Reset .git history and initialize a fresh repo?", False)
             cfg["remove_cli_docs"] = prompt_bool("Remove template cli/ and docs/ directories?", False)
             cfg["replace_readme"] = prompt_bool("Replace README.md with README-project.md?", False)
-        elif choice == "7":
+        elif choice == "9":
             print(f"\n{bold('AI Agent Docs (.ai/)')}")
             print(f"  {cyan('1')} bootstrap {dim('(update live .ai/agent/ + draft unset .ai/human/ docs)')}")
             print(f"  {cyan('2')} init      {dim('(ensure .ai/ folders exist without overwriting)')}")
@@ -992,13 +1145,19 @@ def run_category_menu(args: argparse.Namespace) -> None:
             pick = prompt("Choose AI docs action (1-4)", "1")
             cfg["ai_docs"] = {"1": "bootstrap", "2": "init", "3": "reset", "4": "keep"}.get(pick.strip(), "bootstrap")
         else:
-            print(red("  ✗ Please enter a number from 0 to 8."))
+            print(red("  ✗ Please enter a number from 0 to 10."))
             continue
 
         if args.dry_run:
             changed = apply_config(cfg, dry_run=True)
             if choice == "5":
                 changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
+            if choice == "6":
+                changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
+            if choice == "7":
+                changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=True))
+            if choice == "9":
+                changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=True))
             print(yellow("\nDRY RUN — would update:"))
             for item in changed or ["(no changes)"]:
                 print(f"  • {item}")
@@ -1011,7 +1170,11 @@ def run_category_menu(args: argparse.Namespace) -> None:
         changed = apply_config(cfg, dry_run=False)
         if choice == "5":
             changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+        if choice == "6":
+            changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
         if choice == "7":
+            changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False))
+        if choice == "9":
             changed.extend(apply_ai_docs(str(cfg.get("ai_docs", "bootstrap")), cfg, dry_run=False))
         save_state(cfg, dry_run=False)
         print(green("\n✓ Updated!"))
@@ -1262,6 +1425,9 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     changed = apply_config(cfg, dry_run=False)
     changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
     changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+    ndk_version = args.ndk_version or detect_current_ndk_setting()
+    cfg["ndk_version"] = ndk_version
+    changed.extend(apply_ndk_version(ndk_version, dry_run=False))
     ai_docs_mode = args.ai_docs or "init"
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=False))
     save_state(cfg, dry_run=False)
@@ -1314,6 +1480,7 @@ CONFIG_SCHEMA = {
         "bg_color": {"type": "string", "description": "6-digit hex splash/adaptive icon background"},
         "pm": {"type": "string", "enum": ["pnpm", "npm", "yarn", "bun"]},
         "mode": {"type": "string", "enum": ["dev-build", "expo-go"]},
+        "ndk_version": {"type": "string", "description": "Android NDK version or 'auto' to detect valid installed NDK"},
         "delete_other_pm_files": {"type": "boolean"},
         "reset_git": {"type": "boolean"},
         "remove_cli_docs": {"type": "boolean"},
@@ -1473,6 +1640,8 @@ def get_status_payload() -> dict[str, object]:
         "initialized": bool(state),
         "state_file": str(STATE_FILE.name),
         "package_manager": pm,
+        "runtime_mode": detect_current_mode(),
+        "android_ndk": {"configured": detect_current_ndk_setting(), **detect_installed_ndks()},
         "runtime_storage": "auto (Expo Go: AsyncStorage, Native/Prod: MMKV)",
         "ai_docs": get_ai_docs_status(),
         "config": current,
@@ -1609,6 +1778,9 @@ def apply_config_file(args: argparse.Namespace) -> None:
     changed = apply_config(cfg, dry_run=args.dry_run)
     changed.extend(apply_runtime_mode(mode, dry_run=args.dry_run))
     changed.extend(apply_package_manager(pm, delete_other_pm, dry_run=args.dry_run))
+    ndk_version = str(raw.get("ndk_version", args.ndk_version if args.ndk_version is not None else detect_current_ndk_setting()))
+    cfg["ndk_version"] = ndk_version
+    changed.extend(apply_ndk_version(ndk_version, dry_run=args.dry_run))
     ai_docs_mode = str(raw.get("ai_docs", args.ai_docs if args.ai_docs is not None else "init"))
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=args.dry_run))
     save_state(cfg, dry_run=args.dry_run)
@@ -1677,6 +1849,7 @@ def main() -> None:
             "reset_git",
             "remove_cli_docs",
             "replace_readme",
+            "ndk_version",
             "ai_docs",
             "yes",
             "full",

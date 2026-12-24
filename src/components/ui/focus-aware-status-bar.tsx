@@ -12,10 +12,12 @@ export function FocusAwareStatusBar({ hidden = false }: Props) {
   if (Platform.OS === 'web')
     return null;
 
+  const isDark = theme === 'dark';
+
   return isFocused
     ? (
         <StatusBar
-          style={theme === 'light' ? 'dark' : 'light'}
+          style={isDark ? 'light' : 'dark'}
           hidden={hidden}
         />
       )
