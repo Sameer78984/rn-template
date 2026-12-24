@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -238,6 +239,21 @@ def detect_current_values() -> dict[str, str]:
     return values
 
 
+
+
+def _remove_readonly(func: Callable, path: str, _exc: object) -> None:
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def rmtree_force(path: Path) -> None:
+    """Remove a directory tree, clearing read-only attributes (e.g. Windows .git/objects)."""
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_remove_readonly)
+    else:
+        shutil.rmtree(path, onerror=_remove_readonly)
+
+
 def update_file(path: Path, transform: Callable[[str], str], dry_run: bool) -> bool:
     if not path.exists():
         return False
@@ -415,7 +431,7 @@ def apply_config(cfg: dict[str, object], dry_run: bool) -> list[str]:
             target = ROOT / folder
             if target.exists():
                 if not dry_run:
-                    shutil.rmtree(target)
+                    rmtree_force(target)
                 changed.append(f"removed {folder}/")
 
     if cfg.get("replace_readme"):
@@ -430,7 +446,7 @@ def apply_config(cfg: dict[str, object], dry_run: bool) -> list[str]:
         git_dir = ROOT / ".git"
         if not dry_run:
             if git_dir.exists():
-                shutil.rmtree(git_dir)
+                rmtree_force(git_dir)
             if shutil.which("git"):
                 subprocess.run(
                     ["git", "init", "-b", "main"],

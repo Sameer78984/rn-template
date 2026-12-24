@@ -1,28 +1,33 @@
-# 🔗 Links:
-# Composite actions docs: https://docs.github.com/en/actions/creating-actions/creating-a-composite-action
-
-# ✍️ Description:
-# This is a composite action, which means it can be used in other actions.
-# It is used in almost all workflows to set up the environment and install dependencies.
-# Updating  the package manager or Node version here will be reflected in all workflows.
-
-# 👀 Example usage:
-#       - name : 📦 Setup Node + PNPM + install deps
-#         uses: ./.github/actions/setup-node-pnpm-install
-
-name: 'Setup  Node + PNPM + Install Dependencies'
-description: 'Setup  Node + PNPM + Install Dependencies'
+# Composite action used across workflows to set up Node 22, pnpm, and dependencies.
+name: 'Setup Node + PNPM + Install Dependencies'
+description: 'Setup Node + PNPM + Install Dependencies'
 runs:
   using: composite
   steps:
+    - name: Check for pnpm-lock.yaml
+      id: lockfile
+      shell: bash
+      run: |
+        if [ -f "pnpm-lock.yaml" ]; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - uses: pnpm/action-setup@v4
       with:
         run_install: false
+
     - uses: actions/setup-node@v4
       with:
         node-version: 22
-        cache: pnpm
+        cache: ${{ steps.lockfile.outputs.exists == 'true' && 'pnpm' || '' }}
 
     - name: 📦 Install Project Dependencies
-      run: pnpm install --frozen-lockfile
       shell: bash
+      run: |
+        if [ -f "pnpm-lock.yaml" ]; then
+          pnpm install --frozen-lockfile
+        else
+          pnpm install --no-frozen-lockfile
+        fi
