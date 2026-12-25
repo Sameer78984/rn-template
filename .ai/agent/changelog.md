@@ -7,6 +7,8 @@ sync: 1:1 with codebase
 
 | Date | Scope | Summary | Key Files |
 | :--- | :--- | :--- | :--- |
+| 2026-12-25 | `fix(setup)` | Added `-DCMAKE_OBJECT_PATH_MAX=100` to `android.defaultConfig.externalNativeBuild.cmake` inside `android/app/build.gradle` so CMake hashes long `.o` paths on Windows. | `setup.py`, `TROUBLESHOOTING.md` |
+| 2026-12-24 | `feat(setup)` | Split CXX staging dir (`android/build.gradle` for Reanimated, `android/app/build.gradle` for `:app`), fixed `subprojects { proj -> }` closure, and added `detect_installed_cmakes()` auto-pinning newest CMake over `3.22.1`. | `setup.py`, `TROUBLESHOOTING.md` |
 | 2026-12-24 | `feat(setup)` | Added optional `--reanimated-cxx-dir` subproject fix with Windows MAX_PATH warning in Category 7, created `TROUBLESHOOTING.md`, and linked docs from `README.md`. | `setup.py`, `TROUBLESHOOTING.md`, `README.md` |
 | 2026-12-24 | `feat(setup)` | Added Android NDK auto-detection (skips folders missing `source.properties`) and `--ndk-version` / Category 7 (`Android NDK`) to `setup.py`. | `setup.py` |
 | 2026-12-24 | `feat(setup)` | Added Category 6 (`Runtime Mode`) to `setup.py` subsequent menu, `mode` persistence in `.rn-template.json`, and `runtime_mode` in `--status --json`. | `setup.py` |

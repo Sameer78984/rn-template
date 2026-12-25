@@ -962,6 +962,26 @@ def detect_installed_ndks() -> dict[str, object]:
     }
 
 
+
+
+def detect_installed_cmakes() -> dict[str, object]:
+    sdk = find_android_sdk()
+    valid: list[str] = []
+    if sdk and (sdk / "cmake").is_dir():
+        for entry in (sdk / "cmake").iterdir():
+            if not entry.is_dir():
+                continue
+            has_ninja = (entry / "bin" / "ninja.exe").is_file() or (entry / "bin" / "ninja").is_file()
+            if has_ninja:
+                valid.append(entry.name)
+    valid.sort(key=_ndk_sort_key, reverse=True)
+    return {
+        "sdk_path": str(sdk) if sdk else None,
+        "installed_valid": valid,
+        "latest": valid[0] if valid else None,
+    }
+
+
 def detect_current_ndk_setting() -> str:
     state = load_state()
     if state and state.get("ndk_version"):
@@ -981,13 +1001,15 @@ def _default_cxx_dir() -> str:
     return "D:/cxx/rnr" if os.name == "nt" else "/tmp/cxx/rnr"
 
 
-def _patch_reanimated_cxx_dir(path: Path, staging_dir: str, dry_run: bool) -> bool:
+def _patch_reanimated_cxx_dir(path: Path, staging_dir: str, dry_run: bool, cmake_version: Optional[str] = None) -> bool:
     raw = path.read_text(encoding="utf-8")
     norm_dir = staging_dir.replace("\\", "/").strip()
+    cmake_ver_line = f'    proj.android.externalNativeBuild.cmake.version = "{cmake_version}"\n' if cmake_version else ""
     block = (
         "// BEGIN rn-template Reanimated CXX fix\n"
-        "subprojects {\n"
-        '  plugins.withId("com.android.library") { proj ->\n'
+        "subprojects { proj ->\n"
+        '  proj.plugins.withId("com.android.library") {\n'
+        f"{cmake_ver_line}"
         '    if (proj.name == "react-native-reanimated") {\n'
         f'      proj.android.externalNativeBuild.cmake.buildStagingDirectory = file("{norm_dir}")\n'
         "    }\n"
@@ -1000,6 +1022,45 @@ def _patch_reanimated_cxx_dir(path: Path, staging_dir: str, dry_run: bool) -> bo
         new_raw = re.sub(marker_re, block, raw, flags=re.DOTALL)
     else:
         new_raw = raw.rstrip() + "\n\n" + block + "\n"
+    if new_raw != raw:
+        if not dry_run:
+            path.write_text(new_raw, encoding="utf-8")
+        return True
+    return False
+
+
+
+
+def _patch_app_cxx_dir(path: Path, staging_dir: str, dry_run: bool, cmake_version: Optional[str] = None) -> bool:
+    raw = path.read_text(encoding="utf-8")
+    norm_dir = staging_dir.replace("\\", "/").strip() + "_app"
+    cmake_ver_line = f'            version "{cmake_version}"\n' if cmake_version else ""
+    block = (
+        "    // BEGIN rn-template App CXX fix\n"
+        "    externalNativeBuild {\n"
+        "        cmake {\n"
+        f'            buildStagingDirectory file("{norm_dir}")\n'
+        f"{cmake_ver_line}"
+        "        }\n"
+        "    }\n"
+        "    defaultConfig {\n"
+        "        externalNativeBuild {\n"
+        "            cmake {\n"
+        '                arguments "-DCMAKE_OBJECT_PATH_MAX=100"\n'
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    // END rn-template App CXX fix"
+    )
+    marker_re = r"[ \t]*// BEGIN rn-template App CXX fix.*?// END rn-template App CXX fix"
+    if re.search(marker_re, raw, re.DOTALL):
+        new_raw = re.sub(marker_re, block, raw, flags=re.DOTALL)
+    else:
+        m = re.search(r"^android\s*\{\s*$", raw, re.MULTILINE)
+        if m:
+            new_raw = raw[:m.end()] + "\n" + block + raw[m.end():]
+        else:
+            new_raw = raw.rstrip() + "\n\nandroid {\n" + block + "\n}\n"
     if new_raw != raw:
         if not dry_run:
             path.write_text(new_raw, encoding="utf-8")
@@ -1167,9 +1228,16 @@ def apply_ndk_version(ndk_version: str, dry_run: bool, run_prebuild: bool = Fals
         if _patch_root_build_gradle(build_gradle, resolved, resolved_path, dry_run):
             changed.append(f"android/build.gradle (allprojects/subprojects NDK override={resolved})")
 
-    if reanimated_cxx_dir.strip() and build_gradle.exists():
-        if _patch_reanimated_cxx_dir(build_gradle, reanimated_cxx_dir, dry_run):
-            changed.append(f"android/build.gradle (Reanimated CXX stagingDir={reanimated_cxx_dir})")
+    if reanimated_cxx_dir.strip():
+        cmake_info = detect_installed_cmakes()
+        latest_cmake = cmake_info["latest"] if isinstance(cmake_info["latest"], str) else None
+        if build_gradle.exists() and _patch_reanimated_cxx_dir(build_gradle, reanimated_cxx_dir, dry_run, cmake_version=latest_cmake):
+            label = f"Reanimated CXX stagingDir={reanimated_cxx_dir}" + (f", cmake={latest_cmake}" if latest_cmake else "")
+            changed.append(f"android/build.gradle ({label})")
+        app_gradle = ROOT / "android" / "app" / "build.gradle"
+        if app_gradle.exists() and _patch_app_cxx_dir(app_gradle, reanimated_cxx_dir, dry_run, cmake_version=latest_cmake):
+            label = f"App CXX stagingDir={reanimated_cxx_dir}_app" + (f", cmake={latest_cmake}" if latest_cmake else "")
+            changed.append(f"android/app/build.gradle ({label})")
 
     return changed
 
@@ -1810,6 +1878,7 @@ def get_status_payload() -> dict[str, object]:
         "package_manager": pm,
         "runtime_mode": detect_current_mode(),
         "android_ndk": {"configured": detect_current_ndk_setting(), **detect_installed_ndks()},
+        "android_cmake": detect_installed_cmakes(),
         "runtime_storage": "auto (Expo Go: AsyncStorage, Native/Prod: MMKV)",
         "ai_docs": get_ai_docs_status(),
         "config": current,

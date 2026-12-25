@@ -20,12 +20,32 @@ ninja: error: mkdir(CMakeFiles/reanimated.dir/D_/Dev/Production/<app>/node_modul
    Run `python3 setup.py` → Category **`7` (Android NDK)** and accept the prompt to add the short `.cxx` staging directory fix (or pass `--reanimated-cxx-dir D:/cxx/rnr`). This injects an idempotent block into `android/build.gradle`:
    ```groovy
    // BEGIN rn-template Reanimated CXX fix
-   subprojects {
-     plugins.withId("com.android.library") { proj ->
+   subprojects { proj ->
+     proj.plugins.withId("com.android.library") {
        if (proj.name == "react-native-reanimated") {
          proj.android.externalNativeBuild.cmake.buildStagingDirectory = file("D:/cxx/rnr")
        }
      }
+   }
+   ```
+   And for **`:app`**, put `buildStagingDirectory` **directly inside `android/app/build.gradle`** (setting it from root `android/build.gradle` throws `It is too late to set buildStagingDirectory` because `:app` has already read the property during evaluation):
+   ```groovy
+   android {
+     // BEGIN rn-template App CXX fix
+     externalNativeBuild {
+       cmake {
+         buildStagingDirectory file("D:/cxx/rnr_app")
+         version "3.31.4" // auto-detected by setup.py
+       }
+     }
+     defaultConfig {
+       externalNativeBuild {
+         cmake {
+           arguments "-DCMAKE_OBJECT_PATH_MAX=100"
+         }
+       }
+     }
+     // END rn-template App CXX fix
    }
    // END rn-template Reanimated CXX fix
    ```
@@ -48,6 +68,15 @@ ninja: error: mkdir(CMakeFiles/reanimated.dir/D_/Dev/Production/<app>/node_modul
 ```powershell
 Remove-Item -Recurse -Force "node_modules\react-native-reanimated\android\.cxx"
 ```
+
+---
+
+
+
+**Why `buildStagingDirectory` alone can still fail on `:app`:**
+CMake embeds your project folder path inside the relative `.o` path (e.g., `.../D_/Dev/Production/your-app/node_modules/react-native-gesture-handler/.../RNGestureHandlerDetectorShadowNode.cpp.o` = **278 chars alone**). Older `cmake 3.22.1`'s bundled `ninja.exe` strictly enforces Windows's 260-char `Stat()` limit. `setup.py` now **auto-detects your newest installed CMake** (`<sdk>/cmake/*`) and pins `version "<latest>"` in both `android/build.gradle` and `android/app/build.gradle`. Install CMake `3.31.x+` (Android Studio → **SDK Manager → SDK Tools → Show Package Details → CMake**) or run from a short path (`subst Z: <repo>`).
+
+**Common Gradle closure pitfall:** Never write `plugins.withId("com.android.library") { proj -> }` — `withId` passes the `LibraryPlugin` instance, not the `Project`, causing `No such property: name for class: com.android.build.gradle.LibraryPlugin`. Put `proj ->` on `subprojects { proj -> }` instead.
 
 ---
 
