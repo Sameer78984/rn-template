@@ -41,7 +41,7 @@ ninja: error: mkdir(CMakeFiles/reanimated.dir/D_/Dev/Production/<app>/node_modul
      defaultConfig {
        externalNativeBuild {
          cmake {
-           arguments "-DCMAKE_OBJECT_PATH_MAX=100"
+           arguments "-DCMAKE_OBJECT_PATH_MAX=128"
          }
        }
      }

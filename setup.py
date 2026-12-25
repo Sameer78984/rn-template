@@ -505,6 +505,54 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 
 
 
+
+def _mode_required_packages(mode: str) -> list[str]:
+    if mode == "expo-go":
+        return ["@react-native-async-storage/async-storage"]
+    return ["react-native-mmkv", "react-native-nitro-modules"]
+
+
+def missing_mode_packages(mode: str) -> list[str]:
+    """Return required packages for `mode` that are absent from node_modules/."""
+    nm_dir = ROOT / "node_modules"
+    if not nm_dir.exists():
+        return _mode_required_packages(mode)
+    missing: list[str] = []
+    for pkg in _mode_required_packages(mode):
+        pkg_path = nm_dir / Path(*pkg.split("/"))
+        if not pkg_path.exists():
+            missing.append(pkg)
+    return missing
+
+
+def sync_mode_dependencies(mode: str, pm: str, dry_run: bool) -> dict[str, object]:
+    """Run the active package manager's install command to sync mode dependencies."""
+    resolved_pm = pm if pm in PM_CONFIG else detect_current_pm()
+    if resolved_pm not in PM_CONFIG:
+        resolved_pm = "pnpm"
+    pm_info = PM_CONFIG[resolved_pm]
+    install_cmd = pm_info["install_cmd"].split()
+    cmd_str = " ".join(install_cmd)
+
+    if dry_run:
+        return {
+            "step": "install",
+            "command": cmd_str,
+            "ok": True,
+            "dry_run": True,
+            "missing_packages": missing_mode_packages(mode),
+        }
+
+    res = run_step(install_cmd, "install")
+    missing_after = missing_mode_packages(mode)
+    res["missing_packages"] = missing_after
+    if res["ok"] and missing_after:
+        res["warning"] = (
+            f"Install finished, but expected package(s) still missing in node_modules: "
+            f"{', '.join(missing_after)}. Try deleting node_modules and running `{cmd_str}`."
+        )
+    return res
+
 PM_CONFIG = {
     "pnpm": {
         "package_manager_field": "pnpm@10.12.3",
@@ -1046,7 +1094,7 @@ def _patch_app_cxx_dir(path: Path, staging_dir: str, dry_run: bool, cmake_versio
         "    defaultConfig {\n"
         "        externalNativeBuild {\n"
         "            cmake {\n"
-        '                arguments "-DCMAKE_OBJECT_PATH_MAX=100"\n'
+        '                arguments "-DCMAKE_OBJECT_PATH_MAX=128"\n'
         "            }\n"
         "        }\n"
         "    }\n"
@@ -1386,7 +1434,11 @@ def run_category_menu(args: argparse.Namespace) -> None:
             if choice == "5":
                 changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
             if choice == "6":
-                changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
+                target_mode = str(cfg["mode"])
+                changed.extend(apply_runtime_mode(target_mode, dry_run=True))
+                if target_mode != current_mode or missing_mode_packages(target_mode):
+                    pm_cmd = PM_CONFIG.get(str(cfg["pm"]), PM_CONFIG["pnpm"])["install_cmd"]
+                    changed.append(f"would run: {pm_cmd} (sync {target_mode} dependencies)")
             if choice == "7":
                 changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=True, reanimated_cxx_dir=str(cfg.get("reanimated_cxx_dir", ""))))
             if choice == "9":
@@ -1403,8 +1455,28 @@ def run_category_menu(args: argparse.Namespace) -> None:
         changed = apply_config(cfg, dry_run=False)
         if choice == "5":
             changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+        mode_install_result: dict[str, object] | None = None
         if choice == "6":
-            changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
+            target_mode = str(cfg["mode"])
+            target_pm = str(cfg["pm"])
+            mode_changed = target_mode != current_mode
+            changed.extend(apply_runtime_mode(target_mode, dry_run=False))
+            missing_before = missing_mode_packages(target_mode)
+            if mode_changed or missing_before:
+                pm_cmd = PM_CONFIG.get(target_pm, PM_CONFIG["pnpm"])["install_cmd"]
+                reason = "mode changed" if mode_changed else f"missing {', '.join(missing_before)}"
+                print(cyan(f"\n→ Running `{pm_cmd}` ({reason})..."))
+                mode_install_result = sync_mode_dependencies(target_mode, target_pm, dry_run=False)
+                if mode_install_result["ok"]:
+                    changed.append(f"ran: {mode_install_result['command']}")
+                    if mode_install_result.get("warning"):
+                        print(yellow(f"  ⚠ {mode_install_result['warning']}"))
+                else:
+                    err_tail = str(mode_install_result.get("stderr_tail", "")).strip()
+                    print(red(f"  ✗ `{mode_install_result['command']}` failed (exit {mode_install_result.get('returncode')})."))
+                    if err_tail:
+                        print(dim(f"    {err_tail.splitlines()[-1]}"))
+                    print(yellow(f"  ! Run `{mode_install_result['command']}` manually to finish syncing dependencies."))
         if choice == "7":
             changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=False, run_prebuild=bool(cfg.get("run_prebuild", False)), pm=str(cfg["pm"]), reanimated_cxx_dir=str(cfg.get("reanimated_cxx_dir", ""))))
         if choice == "9":
@@ -1413,6 +1485,14 @@ def run_category_menu(args: argparse.Namespace) -> None:
         print(green("\n✓ Updated!"))
         for item in changed:
             print(f"  {green('•')} {item}")
+        if choice == "6":
+            pm_info = PM_CONFIG.get(str(cfg["pm"]), PM_CONFIG["pnpm"])
+            print(bold("\nNext steps:"))
+            print(f"  • Clear Metro cache: {cyan(pm_info['run_prefix'] + 'start --clear')}")
+            if cfg["mode"] == "dev-build":
+                print(f"  • Rebuild native app: {cyan(pm_info['run_prefix'] + 'android')} (or {cyan(pm_info['run_prefix'] + 'ios')})")
+            else:
+                print(f"  • {dim('Expo Go works directly without a native rebuild.')}")
         if not prompt_bool("Configure another category?", False):
             break
 
@@ -1641,10 +1721,14 @@ def run_full_wizard(args: argparse.Namespace) -> None:
             print(f"  {cyan(k.ljust(20))} {v}")
         print()
 
+    prev_mode = detect_current_mode()
     if args.dry_run:
         changed = apply_config(cfg, dry_run=True)
         changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
         changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
+        if str(cfg["mode"]) != prev_mode or (ROOT / "node_modules").exists() and missing_mode_packages(str(cfg["mode"])):
+            pm_cmd = PM_CONFIG[str(cfg["pm"])]["install_cmd"]
+            changed.append(f"would run: {pm_cmd} (sync {cfg['mode']} dependencies)")
         print(yellow("DRY RUN — no files were modified."))
         print("Would update:")
         for item in changed:
@@ -1666,7 +1750,10 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     ai_docs_mode = args.ai_docs or "init"
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=False))
     save_state(cfg, dry_run=False)
-    do_install = bool(args.install or args.preset == "full")
+    mode_needs_install = str(cfg["mode"]) != prev_mode or (
+        (ROOT / "node_modules").exists() and bool(missing_mode_packages(str(cfg["mode"])))
+    )
+    do_install = bool(args.install or args.preset == "full" or mode_needs_install)
     do_verify = bool(args.verify or args.preset == "full")
     actions = run_orchestrator_actions(str(cfg["pm"]), do_install, do_verify, dry_run=False)
     if args.json:
@@ -1891,10 +1978,37 @@ def get_status_payload() -> dict[str, object]:
 
 
 def run_step(cmd: list[str], label: str) -> dict[str, object]:
-    res = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
+    cmd_str = " ".join(cmd)
+    resolved_bin = shutil.which(cmd[0])
+    if not resolved_bin:
+        return {
+            "step": label,
+            "command": cmd_str,
+            "ok": False,
+            "returncode": 127,
+            "stdout_tail": "",
+            "stderr_tail": f"Command not found on PATH: {cmd[0]}. Install it or run `{cmd_str}` manually.",
+        }
+    try:
+        res = subprocess.run(
+            [resolved_bin, *cmd[1:]],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        return {
+            "step": label,
+            "command": cmd_str,
+            "ok": False,
+            "returncode": 1,
+            "stdout_tail": "",
+            "stderr_tail": str(exc),
+        }
     return {
         "step": label,
-        "command": " ".join(cmd),
+        "command": cmd_str,
         "ok": res.returncode == 0,
         "returncode": res.returncode,
         "stdout_tail": res.stdout[-800:] if res.stdout else "",
@@ -2012,6 +2126,12 @@ def apply_config_file(args: argparse.Namespace) -> None:
         "replace_readme": replace_readme,
     }
 
+    prev_mode = detect_current_mode()
+    mode_needs_install = mode != prev_mode or (
+        (ROOT / "node_modules").exists() and bool(missing_mode_packages(mode))
+    )
+    if mode_needs_install and not do_install:
+        do_install = True
     changed = apply_config(cfg, dry_run=args.dry_run)
     changed.extend(apply_runtime_mode(mode, dry_run=args.dry_run))
     changed.extend(apply_package_manager(pm, delete_other_pm, dry_run=args.dry_run))
