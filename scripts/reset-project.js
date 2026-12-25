@@ -1,5 +1,5 @@
-const YES_RE = /^y(es)?$/i;
 #!/usr/bin/env node
+const YES_RE = /^y(es)?$/i;
 /**
  * reset-project.js — Minimize the template into a clean 2-tab app:
  *   1. Home     (src/app/(app)/index.tsx — blank themed starter screen)
