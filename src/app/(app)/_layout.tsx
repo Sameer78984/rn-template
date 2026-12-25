@@ -1,5 +1,6 @@
-import { Link, Redirect, Tabs } from 'expo-router';
+import { Link, Tabs, useRootNavigationState, useRouter } from 'expo-router';
 import * as React from 'react';
+import { ActivityIndicator, View } from 'react-native';
 
 import { Pressable, Text } from '@/components/ui';
 import {
@@ -14,16 +15,35 @@ import { useIsFirstTime } from '@/lib/hooks/use-is-first-time';
 
 export default function TabLayout() {
   const [isFirstTime] = useIsFirstTime();
+  const router = useRouter();
+  const rootNavigationState = useRootNavigationState();
+  const isNavReady = Boolean(rootNavigationState?.key);
   // BEGIN rn-template:tab-auth-guard
   const status = useAuth.use.status();
 
-  if (isFirstTime) {
-    return <Redirect href="/onboarding" />;
-  }
-  if (status === 'signOut') {
-    return <Redirect href="/login" />;
-  }
+  const isAuthPending = false;
+  const redirectTo = isFirstTime
+    ? '/onboarding'
+    : status === 'signOut'
+      ? '/login'
+      : null;
   // END rn-template:tab-auth-guard
+
+  React.useEffect(() => {
+    if (!isNavReady || !redirectTo) {
+      return;
+    }
+    router.replace(redirectTo);
+  }, [isNavReady, redirectTo, router]);
+
+  if (isAuthPending || redirectTo) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
   return (
     <Tabs>
       <Tabs.Screen

@@ -48,7 +48,7 @@ hydrateAuth();
 // END rn-template:auth-hydrate
 loadSelectedTheme();
 // Prevent the splash screen from auto-hiding before asset loading is complete.
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {});
 // Set the animation options. Matches expo-splash-screen's internal Expo Go guard.
 if (!isRunningInExpoGo()) {
   SplashScreen.setOptions({
@@ -58,16 +58,25 @@ if (!isRunningInExpoGo()) {
 }
 
 export default function RootLayout() {
-  const hasHiddenSplash = React.useRef(false);
+  const hasHiddenSplashRef = React.useRef(false);
 
-  const onLayoutRootView = React.useCallback(() => {
-    if (hasHiddenSplash.current) {
+  const hideSplash = React.useCallback(() => {
+    if (hasHiddenSplashRef.current) {
       return;
     }
 
-    hasHiddenSplash.current = true;
-    SplashScreen.hide();
+    hasHiddenSplashRef.current = true;
+    SplashScreen.hideAsync().catch(() => {});
   }, []);
+
+  const onLayoutRootView = React.useCallback(() => {
+    hideSplash();
+  }, [hideSplash]);
+
+  React.useEffect(() => {
+    const id = requestAnimationFrame(hideSplash);
+    return () => cancelAnimationFrame(id);
+  }, [hideSplash]);
 
   const theme = useThemeConfig();
 

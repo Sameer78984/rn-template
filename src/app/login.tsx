@@ -1,1 +1,3 @@
-export { LoginScreen as default } from '@/features/auth/login-screen';
+import { LoginScreen } from '@/features/auth/login-screen';
+
+export default LoginScreen;

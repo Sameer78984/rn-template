@@ -3,6 +3,7 @@ import type { AuthAdapter, AuthCredentials, AuthSession } from './types';
 import { getToken, removeToken, setToken } from './utils';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
+const TRAILING_SLASH_RE = /\/$/;
 
 /**
  * Custom REST / JWT auth adapter (managed by setup.py).
@@ -16,7 +17,7 @@ export const authProvider: AuthAdapter = {
     if (!API_URL) {
       throw new Error('EXPO_PUBLIC_API_URL is not configured in .env');
     }
-    const res = await fetch(`${API_URL.replace(/\/$/, '')}/auth/login`, {
+    const res = await fetch(`${API_URL.replace(TRAILING_SLASH_RE, '')}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -45,7 +46,7 @@ export const authProvider: AuthAdapter = {
     if (!API_URL) {
       throw new Error('EXPO_PUBLIC_API_URL is not configured in .env');
     }
-    const res = await fetch(`${API_URL.replace(/\/$/, '')}/auth/register`, {
+    const res = await fetch(`${API_URL.replace(TRAILING_SLASH_RE, '')}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),

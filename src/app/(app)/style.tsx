@@ -1,1 +1,3 @@
-export { StyleScreen as default } from '@/features/style-demo/style-screen';
+import { StyleScreen } from '@/features/style-demo/style-screen';
+
+export default StyleScreen;

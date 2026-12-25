@@ -1,1 +1,3 @@
-export { FeedScreen as default } from '@/features/feed/feed-screen';
+import { FeedScreen } from '@/features/feed/feed-screen';
+
+export default FeedScreen;

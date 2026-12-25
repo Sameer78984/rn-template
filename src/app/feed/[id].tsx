@@ -1,1 +1,3 @@
-export { PostDetailScreen as default } from '@/features/feed/post-detail-screen';
+import { PostDetailScreen } from '@/features/feed/post-detail-screen';
+
+export default PostDetailScreen;

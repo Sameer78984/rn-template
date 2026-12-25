@@ -27,6 +27,7 @@ AUTH_PROVIDER_CUSTOM_TS = """import type { AuthAdapter, AuthCredentials, AuthSes
 import { getToken, removeToken, setToken } from './utils';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
+const TRAILING_SLASH_RE = /\\/$/;
 
 /**
  * Custom REST / JWT auth adapter (managed by setup.py).
@@ -40,7 +41,7 @@ export const authProvider: AuthAdapter = {
     if (!API_URL) {
       throw new Error('EXPO_PUBLIC_API_URL is not configured in .env');
     }
-    const res = await fetch(`${API_URL.replace(/\\/$/, '')}/auth/login`, {
+    const res = await fetch(`${API_URL.replace(TRAILING_SLASH_RE, '')}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -69,7 +70,7 @@ export const authProvider: AuthAdapter = {
     if (!API_URL) {
       throw new Error('EXPO_PUBLIC_API_URL is not configured in .env');
     }
-    const res = await fetch(`${API_URL.replace(/\\/$/, '')}/auth/register`, {
+    const res = await fetch(`${API_URL.replace(TRAILING_SLASH_RE, '')}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -556,23 +557,23 @@ export default useSocialAuth;
 def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
     icon_svgs = {
         "google": """<Svg width={20} height={20} viewBox="0 0 24 24">
-      <Path fill="#4285F4" d="M23.49 12.27c0-.8-.07-1.58-.2-2.32H12v4.39h6.45c-.28 1.5-1.12 2.77-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.69z" />
-      <Path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.3v3.1C3.27 21.31 7.31 24 12 24z" />
-      <Path fill="#FBBC05" d="M5.29 14.3A7.2 7.2 0 0 1 4.91 12c0-.8.14-1.58.38-2.3V6.6H1.3A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.3 5.4l3.99-3.1z" />
-      <Path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.18 15.24 0 12 0 7.31 0 3.27 2.69 1.3 6.6l3.99 3.1c.94-2.84 3.59-4.95 6.71-4.95z" />
-    </Svg>""",
+                          <Path fill="#4285F4" d="M23.49 12.27c0-.8-.07-1.58-.2-2.32H12v4.39h6.45c-.28 1.5-1.12 2.77-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.69z" />
+                          <Path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.3v3.1C3.27 21.31 7.31 24 12 24z" />
+                          <Path fill="#FBBC05" d="M5.29 14.3A7.2 7.2 0 0 1 4.91 12c0-.8.14-1.58.38-2.3V6.6H1.3A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.3 5.4l3.99-3.1z" />
+                          <Path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.18 15.24 0 12 0 7.31 0 3.27 2.69 1.3 6.6l3.99 3.1c.94-2.84 3.59-4.95 6.71-4.95z" />
+                        </Svg>""",
         "microsoft": """<Svg width={18} height={18} viewBox="0 0 21 21">
-      <Path fill="#F25022" d="M0 0h10v10H0z" />
-      <Path fill="#7FBA00" d="M11 0h10v10H11z" />
-      <Path fill="#00A4EF" d="M0 11h10v10H0z" />
-      <Path fill="#FFB900" d="M11 11h10v10H11z" />
-    </Svg>""",
+                          <Path fill="#F25022" d="M0 0h10v10H0z" />
+                          <Path fill="#7FBA00" d="M11 0h10v10H11z" />
+                          <Path fill="#00A4EF" d="M0 11h10v10H0z" />
+                          <Path fill="#FFB900" d="M11 11h10v10H11z" />
+                        </Svg>""",
         "apple": """<Svg width={20} height={20} viewBox="0 0 24 24">
-      <Path fill="#FFFFFF" d="M16.36 12.76c-.03-2.55 2.08-3.78 2.17-3.84-1.18-1.73-3.02-1.97-3.68-1.99-1.56-.16-3.05.92-3.84.92-.79 0-2.01-.9-3.31-.88-1.7.03-3.27.99-4.15 2.52-1.77 3.07-.45 7.62 1.27 10.1.84 1.22 1.84 2.58 3.15 2.53 1.26-.05 1.74-.82 3.27-.82 1.53 0 1.96.82 3.29.79 1.36-.03 2.22-1.24 3.05-2.46.96-1.41 1.36-2.77 1.38-2.84-.03-.01-2.57-.99-2.6-3.93zM13.86 5.28c.7-.85 1.17-2.03 1.04-3.21-1.01.04-2.23.67-2.95 1.52-.65.75-1.22 1.95-1.07 3.1 1.13.09 2.28-.57 2.98-1.41z" />
-    </Svg>""",
+                          <Path fill="#FFFFFF" d="M16.36 12.76c-.03-2.55 2.08-3.78 2.17-3.84-1.18-1.73-3.02-1.97-3.68-1.99-1.56-.16-3.05.92-3.84.92-.79 0-2.01-.9-3.31-.88-1.7.03-3.27.99-4.15 2.52-1.77 3.07-.45 7.62 1.27 10.1.84 1.22 1.84 2.58 3.15 2.53 1.26-.05 1.74-.82 3.27-.82 1.53 0 1.96.82 3.29.79 1.36-.03 2.22-1.24 3.05-2.46.96-1.41 1.36-2.77 1.38-2.84-.03-.01-2.57-.99-2.6-3.93zM13.86 5.28c.7-.85 1.17-2.03 1.04-3.21-1.01.04-2.23.67-2.95 1.52-.65.75-1.22 1.95-1.07 3.1 1.13.09 2.28-.57 2.98-1.41z" />
+                        </Svg>""",
         "github": """<Svg width={20} height={20} viewBox="0 0 24 24">
-      <Path fill="#FFFFFF" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.24 3.34.95.1-.74.4-1.24.73-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
-    </Svg>""",
+                          <Path fill="#FFFFFF" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.24 3.34.95.1-.74.4-1.24.73-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+                        </Svg>""",
     }
 
     has_oauth = bool(oauth_providers)
@@ -584,22 +585,22 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
             lbl = OAUTH_OPTIONS[o]["label"]
             svg = icon_svgs[o]
             btn_items.append(
-                f"""                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Continue with {lbl}"
-                  disabled={{isBusy}}
-                  onPress={{() => !isBusy && handleSocialAuth('{strat}')}}
-                  className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-neutral-100 py-3.5 active:opacity-80 dark:border-neutral-700 dark:bg-charcoal-800"
-                >
-                  {{loadingStrategy === '{strat}'
-                    ? <ActivityIndicator size="small" color="#22D3EE" />
-                    : (
-                        <>
-                          {svg}
-                          <Text className="text-sm font-semibold text-neutral-900 dark:text-white">{lbl}</Text>
-                        </>
-                      )}}
-                </Pressable>"""
+                f"""              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Continue with {lbl}"
+                disabled={{isBusy}}
+                onPress={{() => !isBusy && handleSocialAuth('{strat}')}}
+                className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-neutral-100 py-3.5 active:opacity-80 dark:border-neutral-700 dark:bg-charcoal-800"
+              >
+                {{loadingStrategy === '{strat}'
+                  ? <ActivityIndicator size="small" color="#22D3EE" />
+                  : (
+                      <>
+                        {svg}
+                        <Text className="text-sm font-semibold text-neutral-900 dark:text-white">{lbl}</Text>
+                      </>
+                    )}}
+              </Pressable>"""
             )
         social_buttons_jsx = f"""
             <View className="my-5 flex-row items-center gap-3">
@@ -668,7 +669,8 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
         }
       }"""
 
-    return f"""import {{ useRouter }} from 'expo-router';
+    return f"""/* eslint-disable max-lines-per-function */
+import {{ useRouter }} from 'expo-router';
 import * as React from 'react';
 import {{
   ActivityIndicator,
@@ -679,7 +681,7 @@ import {{
   TextInput,
 }} from 'react-native';
 {svg_import}import {{ FocusAwareStatusBar, SafeAreaView, Text, View }} from '@/components/ui';
-{social_import}{submit_imports}
+{submit_imports}{social_import}
 type AuthMode = 'signIn' | 'signUp';
 
 export function LoginScreen() {{
@@ -907,25 +909,24 @@ def _sync_tab_layout_auth(provider: str, dry_run: bool) -> bool:
             imp = "import { useAuth } from '@clerk/expo';"
             guard = """  const { isLoaded, isSignedIn } = useAuth();
 
-  if (!isLoaded) {
-    return null;
-  }
-  if (isFirstTime) {
-    return <Redirect href="/onboarding" />;
-  }
-  if (!isSignedIn) {
-    return <Redirect href="/login" />;
-  }"""
+  const isAuthPending = !isFirstTime && !isLoaded;
+  const redirectTo = isFirstTime
+    ? '/onboarding'
+    : !isLoaded
+      ? null
+      : !isSignedIn
+        ? '/login'
+        : null;"""
         else:
             imp = "import { useAuthStore as useAuth } from '@/features/auth/use-auth-store';"
             guard = """  const status = useAuth.use.status();
 
-  if (isFirstTime) {
-    return <Redirect href="/onboarding" />;
-  }
-  if (status === 'signOut') {
-    return <Redirect href="/login" />;
-  }"""
+  const isAuthPending = false;
+  const redirectTo = isFirstTime
+    ? '/onboarding'
+    : status === 'signOut'
+      ? '/login'
+      : null;"""
 
         out = re.sub(
             r"// BEGIN rn-template:tab-auth-import.*?// END rn-template:tab-auth-import",

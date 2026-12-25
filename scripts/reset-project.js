@@ -1,3 +1,4 @@
+const YES_RE = /^y(es)?$/i;
 #!/usr/bin/env node
 /**
  * reset-project.js — Minimize the template into a clean 2-tab app:
@@ -148,7 +149,7 @@ else {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.question('\nBackup demo files and reset app to Home + Settings? [y/N] ', (answer) => {
     rl.close();
-    if (/^y(es)?$/i.test(answer.trim())) {
+    if (YES_RE.test(answer.trim())) {
       run();
     }
     else {

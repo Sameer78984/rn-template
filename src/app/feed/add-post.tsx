@@ -1,1 +1,3 @@
-export { AddPostScreen as default } from '@/features/feed/add-post-screen';
+import { AddPostScreen } from '@/features/feed/add-post-screen';
+
+export default AddPostScreen;

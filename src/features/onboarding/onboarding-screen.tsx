@@ -16,7 +16,7 @@ export function OnboardingScreen() {
   const [_, setIsFirstTime] = useIsFirstTime();
   const router = useRouter();
   return (
-    <View className="flex h-full items-center justify-center bg-white dark:bg-charcoal-950">
+    <View className="flex-1 items-center justify-center bg-white dark:bg-charcoal-950">
       <FocusAwareStatusBar />
       <View className="w-full flex-1">
         <Cover />

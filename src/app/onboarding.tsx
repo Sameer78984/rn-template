@@ -1,1 +1,3 @@
-export { OnboardingScreen as default } from '@/features/onboarding/onboarding-screen';
+import { OnboardingScreen } from '@/features/onboarding/onboarding-screen';
+
+export default OnboardingScreen;
