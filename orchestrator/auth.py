@@ -620,16 +620,26 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
     social_hook = "  const { handleSocialAuth, loadingStrategy } = useSocialAuth();\n" if has_oauth else "  const loadingStrategy = null;\n"
 
     if provider == "clerk":
-        submit_imports = "import { useSignIn, useSignUp } from '@clerk/expo';\n"
-        submit_hooks = """  const { signIn, setActive: setSignInActive, isLoaded: signInLoaded } = useSignIn();
-  const { signUp, setActive: setSignUpActive, isLoaded: signUpLoaded } = useSignUp();"""
+        clerk_first_import = "import { useSignIn, useSignUp } from '@clerk/expo';\n"
+        submit_imports = ""
+        submit_hooks = """  const { signIn, fetchStatus: signInStatus } = useSignIn();
+  const { signUp, fetchStatus: signUpStatus } = useSignUp();"""
+        is_busy_expr = """  const isBusy
+    = submitting
+      || loadingStrategy !== null
+      || signInStatus === 'fetching'
+      || signUpStatus === 'fetching';"""
         submit_body = """      if (mode === 'signIn') {
-        if (!signInLoaded) {
+        const { error: signInError } = await signIn.create({
+          identifier: email.trim(),
+          password,
+        });
+        if (signInError) {
+          setError(signInError.message ?? 'Sign-in failed. Please try again.');
           return;
         }
-        const res = await signIn.create({ identifier: email.trim(), password });
-        if (res.status === 'complete' && res.createdSessionId) {
-          await setSignInActive({ session: res.createdSessionId });
+        if (signIn.status === 'complete') {
+          await signIn.finalize();
           router.replace('/');
         }
         else {
@@ -637,12 +647,16 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
         }
       }
       else {
-        if (!signUpLoaded) {
+        const { error: signUpError } = await signUp.create({
+          emailAddress: email.trim(),
+          password,
+        });
+        if (signUpError) {
+          setError(signUpError.message ?? 'Sign-up failed. Please try again.');
           return;
         }
-        const res = await signUp.create({ emailAddress: email.trim(), password });
-        if (res.status === 'complete' && res.createdSessionId) {
-          await setSignUpActive({ session: res.createdSessionId });
+        if (signUp.status === 'complete') {
+          await signUp.finalize();
           router.replace('/');
         }
         else {
@@ -650,8 +664,10 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
         }
       }"""
     else:
-        submit_imports = "import { authProvider } from '@/lib/auth/provider';\nimport { useAuthStore } from './use-auth-store';\n"
+        clerk_first_import = ""
+        submit_imports = f"import {{ authProvider }} from '@/lib/auth/provider';\n{social_import}import {{ useAuthStore }} from './use-auth-store';\n"
         submit_hooks = "  const storeSignIn = useAuthStore.use.signIn();"
+        is_busy_expr = "{is_busy_expr}"
         submit_body = """      if (mode === 'signIn') {
         const session = await authProvider.signIn({ email: email.trim(), password });
         storeSignIn({ access: session.accessToken, refresh: session.refreshToken ?? '' });
@@ -669,8 +685,10 @@ def render_login_screen(provider: str, oauth_providers: list[str]) -> str:
         }
       }"""
 
+    tail_imports = submit_imports if provider != "clerk" else social_import
+
     return f"""/* eslint-disable max-lines-per-function */
-import {{ useRouter }} from 'expo-router';
+{clerk_first_import}import {{ useRouter }} from 'expo-router';
 import * as React from 'react';
 import {{
   ActivityIndicator,
@@ -680,8 +698,9 @@ import {{
   ScrollView,
   TextInput,
 }} from 'react-native';
-{svg_import}import {{ FocusAwareStatusBar, SafeAreaView, Text, View }} from '@/components/ui';
-{submit_imports}{social_import}
+import {{ SafeAreaView }} from 'react-native-safe-area-context';
+{svg_import}import {{ FocusAwareStatusBar, Text, View }} from '@/components/ui';
+{tail_imports}
 type AuthMode = 'signIn' | 'signUp';
 
 export function LoginScreen() {{
@@ -723,13 +742,22 @@ export function LoginScreen() {{
   return (
     <>
       <FocusAwareStatusBar />
-      <SafeAreaView className="flex-1 bg-white dark:bg-charcoal-950">
+      <SafeAreaView
+        style={{{{ flex: 1 }}}}
+        className="bg-white dark:bg-charcoal-950"
+      >
         <KeyboardAvoidingView
-          className="flex-1"
+          style={{{{ flex: 1 }}}}
           behavior={{Platform.OS === 'ios' ? 'padding' : undefined}}
         >
           <ScrollView
-            contentContainerClassName="flex-grow justify-center px-6 py-10"
+            style={{{{ flex: 1 }}}}
+            contentContainerStyle={{{{
+              flexGrow: 1,
+              justifyContent: 'center',
+              paddingHorizontal: 24,
+              paddingVertical: 40,
+            }}}}
             keyboardShouldPersistTaps="handled"
           >
             <View className="mb-8 items-center">
