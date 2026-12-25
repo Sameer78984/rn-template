@@ -7,12 +7,15 @@ import {
   Settings as SettingsIcon,
   Style as StyleIcon,
 } from '@/components/ui/icons';
+// BEGIN rn-template:tab-auth-import
 import { useAuthStore as useAuth } from '@/features/auth/use-auth-store';
+// END rn-template:tab-auth-import
 import { useIsFirstTime } from '@/lib/hooks/use-is-first-time';
 
 export default function TabLayout() {
-  const status = useAuth.use.status();
   const [isFirstTime] = useIsFirstTime();
+  // BEGIN rn-template:tab-auth-guard
+  const status = useAuth.use.status();
 
   if (isFirstTime) {
     return <Redirect href="/onboarding" />;
@@ -20,6 +23,7 @@ export default function TabLayout() {
   if (status === 'signOut') {
     return <Redirect href="/login" />;
   }
+  // END rn-template:tab-auth-guard
   return (
     <Tabs>
       <Tabs.Screen

@@ -108,3 +108,13 @@ pnpm run lint:translations
 pnpm run test
 pnpm run check-all
 ```
+
+## Auth Provider & Reset Project
+
+```bash
+python3 setup.py --auth <custom|supabase|firebase|clerk> [--install] --yes --json
+python3 setup.py --reset-project [--dry-run] --yes --json
+```
+
+- Active auth boilerplate lives in `src/lib/auth/provider.ts` (shared types in `src/lib/auth/types.ts`). Only the active SDK is imported.
+- `scripts/reset-project.js` minimizes `src/app/(app)/` to Home + Settings and backs up replaced/removed files to `.template-backup/reset-project/`.

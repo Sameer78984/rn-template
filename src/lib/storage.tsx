@@ -1,17 +1,15 @@
-import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as React from 'react';
+import { createMMKV } from 'react-native-mmkv';
 
 type Listener = () => void;
 
-type StorageAdapter = {
+export type StorageAdapter = {
   getString: (key: string) => string | undefined;
   getBoolean: (key: string) => boolean | undefined;
   set: (key: string, value: string | boolean | number) => void;
   remove: (key: string) => void;
   delete: (key: string) => void;
 };
-
-const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
 const listeners = new Map<string, Set<Listener>>();
 
@@ -29,95 +27,38 @@ function subscribe(key: string, listener: Listener) {
   };
 }
 
-function createAsyncStorageAdapter(): StorageAdapter {
-  const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-  const cache = new Map<string, string>();
-
-  // Hydrate in-memory cache on startup for synchronous reads in Expo Go
-  void AsyncStorage.getAllKeys().then(async (keys: string[]) => {
-    if (!keys.length) {
-      return;
-    }
-    const entries: [string, string | null][] = await AsyncStorage.multiGet(keys);
-    for (const [k, v] of entries) {
-      if (v !== null) {
-        cache.set(k, v);
-        notify(k);
-      }
-    }
-  });
-
-  return {
-    getString(key: string) {
-      return cache.get(key);
-    },
-    getBoolean(key: string) {
-      const raw = cache.get(key);
-      if (raw === undefined) {
-        return undefined;
-      }
-      return raw === 'true';
-    },
-    set(key: string, value: string | boolean | number) {
-      const str = String(value);
-      cache.set(key, str);
-      notify(key);
-      void AsyncStorage.setItem(key, str);
-    },
-    remove(key: string) {
-      cache.delete(key);
-      notify(key);
-      void AsyncStorage.removeItem(key);
-    },
-    delete(key: string) {
-      this.remove(key);
-    },
-  };
-}
-
-function createMMKVAdapter(): StorageAdapter {
-  const { createMMKV } = require('react-native-mmkv');
-  const mmkv = createMMKV();
-
-  return {
-    getString: (key: string) => mmkv.getString(key),
-    getBoolean: (key: string) => mmkv.getBoolean(key),
-    set: (key: string, value: string | boolean | number) => {
-      mmkv.set(key, value);
-      notify(key);
-    },
-    remove: (key: string) => {
-      if (typeof mmkv.remove === 'function') {
-        mmkv.remove(key);
-      }
-      else {
-        mmkv.delete(key);
-      }
-      notify(key);
-    },
-    delete: (key: string) => {
-      if (typeof mmkv.remove === 'function') {
-        mmkv.remove(key);
-      }
-      else {
-        mmkv.delete(key);
-      }
-      notify(key);
-    },
-  };
-}
+const mmkv = createMMKV();
 
 /** True when using native MMKV (dev builds, preview, and production). */
-export const isUsingMMKV = !isExpoGo;
+export const isUsingMMKV = true;
 
-/**
- * Unified storage engine:
- * - Expo Go (development preview): AsyncStorage + in-memory cache
- * - Native / Production builds (EAS / prebuild): native MMKV + Nitro
- */
-export const storage: StorageAdapter = isExpoGo
-  ? createAsyncStorageAdapter()
-  : createMMKVAdapter();
+/** Pure native MMKV storage engine (managed by setup.py). */
+export const storage: StorageAdapter = {
+  getString: (key: string) => mmkv.getString(key),
+  getBoolean: (key: string) => mmkv.getBoolean(key),
+  set: (key: string, value: string | boolean | number) => {
+    mmkv.set(key, value);
+    notify(key);
+  },
+  remove: (key: string) => {
+    if (typeof mmkv.remove === 'function') {
+      mmkv.remove(key);
+    }
+    else {
+      (mmkv as { delete?: (k: string) => void }).delete?.(key);
+    }
+    notify(key);
+  },
+  delete: (key: string) => {
+    if (typeof mmkv.remove === 'function') {
+      mmkv.remove(key);
+    }
+    else {
+      (mmkv as { delete?: (k: string) => void }).delete?.(key);
+    }
+    notify(key);
+  },
+};
 
 export function useStorageString(key: string, _storage?: StorageAdapter) {
   const value = React.useSyncExternalStore(

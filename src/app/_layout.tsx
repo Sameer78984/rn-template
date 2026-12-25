@@ -13,7 +13,9 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { useThemeConfig } from '@/components/ui/use-theme-config';
+// BEGIN rn-template:auth-import
 import { hydrateAuth } from '@/features/auth/use-auth-store';
+// END rn-template:auth-import
 
 import { APIProvider } from '@/lib/api';
 import { loadSelectedTheme } from '@/lib/hooks/use-selected-theme';
@@ -41,7 +43,9 @@ LogBox.ignoreLogs([
   '[Reanimated] Dependencies should only be used on the web',
 ]);
 
+// BEGIN rn-template:auth-hydrate
 hydrateAuth();
+// END rn-template:auth-hydrate
 loadSelectedTheme();
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
@@ -107,12 +111,16 @@ function Providers({
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
       <KeyboardProvider>
         <ThemeProvider value={theme}>
+          {/* BEGIN rn-template:auth-provider-open */}
+          {/* END rn-template:auth-provider-open */}
           <APIProvider>
             <BottomSheetModalProvider>
               {children}
               <FlashMessage position="top" />
             </BottomSheetModalProvider>
           </APIProvider>
+          {/* BEGIN rn-template:auth-provider-close */}
+          {/* END rn-template:auth-provider-close */}
         </ThemeProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>

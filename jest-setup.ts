@@ -69,13 +69,21 @@ jest.mock('expo-localization', () => ({
   ]),
 }));
 
-// Mock react-native-mmkv
+// Global window object setup for React Native testing
+// @ts-expect-error
+global.window = {};
+
+// @ts-expect-error
+global.window = global;
+
+// BEGIN rn-template:storage-mock (dev-build)
 jest.mock('react-native-mmkv', () => ({
   MMKV: jest.fn(() => ({
     set: jest.fn(),
     getString: jest.fn(),
     getNumber: jest.fn(),
     getBoolean: jest.fn(),
+    remove: jest.fn(),
     delete: jest.fn(),
     clearAll: jest.fn(),
     getAllKeys: jest.fn(() => []),
@@ -89,27 +97,10 @@ jest.mock('react-native-mmkv', () => ({
     getString: jest.fn(),
     getNumber: jest.fn(),
     getBoolean: jest.fn(),
+    remove: jest.fn(),
     delete: jest.fn(),
     clearAll: jest.fn(),
     getAllKeys: jest.fn(() => []),
   })),
 }));
-
-// Global window object setup for React Native testing
-// @ts-expect-error
-global.window = {};
-
-// @ts-expect-error
-global.window = global;
-
-// Mock AsyncStorage (used automatically when running in Expo Go)
-jest.mock('@react-native-async-storage/async-storage', () => ({
-  __esModule: true,
-  default: {
-    getItem: jest.fn(async () => null),
-    setItem: jest.fn(async () => undefined),
-    removeItem: jest.fn(async () => undefined),
-    getAllKeys: jest.fn(async () => []),
-    multiGet: jest.fn(async () => []),
-  },
-}));
+// END rn-template:storage-mock

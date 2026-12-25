@@ -216,3 +216,29 @@ This repo works out of the box with Codex, Claude Code, GitHub Copilot, and Curs
 - `.ai/agent/` (`INDEX.md`, `handoff.md`, `architecture.md`, `plan.md`, `changelog.md`)
 
 Full setup wizard documentation: [`docs/src/content/docs/getting-started/setup-wizard.md`](./docs/src/content/docs/getting-started/setup-wizard.md).
+
+## Auth Mode (Custom / Supabase / Firebase / Clerk)
+
+Switch between preconfigured, best-practice auth provider boilerplate anytime via `setup.py`:
+
+```bash
+python3 setup.py                       # Category 10 -> Auth Provider
+python3 setup.py --auth supabase --install --yes --json
+python3 setup.py --auth firebase --install --yes --json
+python3 setup.py --auth clerk --install --yes --json
+python3 setup.py --auth custom --yes --json
+```
+
+Only the active provider is written to `src/lib/auth/provider.ts` (zero uninstalled SDK imports for Metro), and missing `EXPO_PUBLIC_*` keys are appended to `.env` without overwriting existing values.
+
+## Reset Project to 2 Tabs (Home + Settings)
+
+Strip demo routes (`Feed`, `Style`) and start fresh with a blank themed **Home** screen + **Settings**:
+
+```bash
+bun run reset-project            # or: pnpm/npm/yarn run reset-project
+node scripts/reset-project.js --dry-run
+python3 setup.py --reset-project --yes
+```
+
+Replaced and removed files are automatically backed up to `.template-backup/reset-project/` (git-ignored).

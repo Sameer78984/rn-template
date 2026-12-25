@@ -40,13 +40,13 @@
     "test:watch": "pnpm run test --watch",
     "install-maestro": "curl -Ls 'https://get.maestro.mobile.dev' | bash",
     "e2e-test": "maestro test .maestro/ -e APP_ID=com.sameer.rntemplate.development",
-    "setup": "python3 setup.py"
+    "setup": "python3 setup.py",
+    "reset-project": "node scripts/reset-project.js"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",
     "@expo/metro-runtime": "~58.0.19",
     "@gorhom/bottom-sheet": "^5.2.14",
-    "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/native": "^7.1.33",
     "@shopify/flash-list": "~2.3.2",
     "@tanstack/react-form": "^1.33.6",
