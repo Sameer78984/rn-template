@@ -118,3 +118,7 @@ python3 setup.py --reset-project [--dry-run] --yes --json
 
 - Active auth boilerplate lives in `src/lib/auth/provider.ts` (shared types in `src/lib/auth/types.ts`). Only the active SDK is imported.
 - `scripts/reset-project.js` minimizes `src/app/(app)/` to Home + Settings and backs up replaced/removed files to `.template-backup/reset-project/`.
+
+## Setup Orchestrator (`setup.py` + `orchestrator/`)
+
+`setup.py` is a thin root entrypoint delegating to `orchestrator/cli.py`. Feature logic lives in stdlib-only modules under `orchestrator/` (`ui.py`, `pm.py`, `storage.py`, `auth.py`, `android.py`, `ai_docs.py`, `config.py`, `cli.py`). Auth switching completely isolates the active provider (`custom`, `supabase`, `firebase`, or `clerk`) and strips inactive OAuth handlers. See `orchestrator/README.md` before modifying setup behavior.
