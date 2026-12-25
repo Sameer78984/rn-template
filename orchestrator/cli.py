@@ -150,7 +150,7 @@ def run_category_menu(args: argparse.Namespace) -> None:
         print(f"  {cyan('7')} {bold('Android NDK')}         {dim(ndk_summary)}")
         print(f"  {cyan('8')} {bold('Template Cleanup')}    {dim('(reset .git, remove cli/docs, swap README)')}")
         print(f"  {cyan('9')} {bold('AI Agent Docs')}       {dim(ai_info)}")
-        print(f"  {cyan('10')} {bold('Auth Provider')}      {dim(f'(current: {detect_current_auth_provider()})')}")
+        print(f"  {cyan('10')} {bold('Auth Provider')}      {yellow('[EXPERIMENTAL]')} {dim(f'(current: {detect_current_auth_provider()})')}")
         print(f"  {cyan('11')} {bold('Run Full Wizard')}    {dim('(show all options in sequence)')}")
         print(f"  {cyan('0')} {bold('Exit')}")
         print()
@@ -265,7 +265,8 @@ def run_category_menu(args: argparse.Namespace) -> None:
             pick = prompt("Choose AI docs action (1-4)", "1")
             cfg["ai_docs"] = {"1": "bootstrap", "2": "init", "3": "reset", "4": "keep"}.get(pick.strip(), "bootstrap")
         elif choice == "10":
-            print(f"\n{bold('Auth Provider')}")
+            print(f"\n{bold('Auth Provider')} {yellow('[EXPERIMENTAL]')}")
+            print(f"  {yellow('⚠ Warning:')} Experimental feature — may introduce breaking changes (overwrites login-screen.tsx & layout auth markers).")
             cur_auth = detect_current_auth_provider()
             auth_map = {"1": "custom", "2": "supabase", "3": "firebase", "4": "clerk"}
             def_idx = {"custom": "1", "supabase": "2", "firebase": "3", "clerk": "4"}.get(cur_auth, "1")
