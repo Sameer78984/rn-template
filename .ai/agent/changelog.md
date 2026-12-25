@@ -7,6 +7,7 @@ sync: 1:1 with codebase
 
 | Date | Scope | Summary | Key Files |
 | :--- | :--- | :--- | :--- |
+| 2026-12-25 | `fix(setup)` | Bumped `CMAKE_OBJECT_PATH_MAX` from `128` to `200` in `android/app/build.gradle` so CMake hashes `rngesturehandler_codegen` (138-char object dir) instead of falling back to the unhashed >260-char path on Windows. | `setup.py`, `TROUBLESHOOTING.md` |
 | 2026-12-25 | `feat(setup)` | Auto-run active package manager install when switching runtime modes (`expo-go` ↔ `dev-build`), handle missing PM/install errors/missing `node_modules` packages gracefully, and add Metro `--clear` / native rebuild reminders. | `setup.py` |
 | 2026-12-25 | `fix(setup)` | Added `-DCMAKE_OBJECT_PATH_MAX=128` to `android.defaultConfig.externalNativeBuild.cmake` inside `android/app/build.gradle` so CMake hashes long `.o` paths on Windows. | `setup.py`, `TROUBLESHOOTING.md` |
 | 2026-12-24 | `feat(setup)` | Split CXX staging dir (`android/build.gradle` for Reanimated, `android/app/build.gradle` for `:app`), fixed `subprojects { proj -> }` closure, and added `detect_installed_cmakes()` auto-pinning newest CMake over `3.22.1`. | `setup.py`, `TROUBLESHOOTING.md` |

@@ -1094,7 +1094,7 @@ def _patch_app_cxx_dir(path: Path, staging_dir: str, dry_run: bool, cmake_versio
         "    defaultConfig {\n"
         "        externalNativeBuild {\n"
         "            cmake {\n"
-        '                arguments "-DCMAKE_OBJECT_PATH_MAX=128"\n'
+        '                arguments "-DCMAKE_OBJECT_PATH_MAX=200"\n'
         "            }\n"
         "        }\n"
         "    }\n"
