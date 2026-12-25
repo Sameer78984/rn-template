@@ -272,8 +272,16 @@ import * as React from 'react';
 
 type Listener = () => void;
 
-const cache = new Map<string, string>();
+export type StorageAdapter = {
+  getString: (key: string) => string | undefined;
+  getBoolean: (key: string) => boolean | undefined;
+  set: (key: string, value: string | boolean | number) => void;
+  remove: (key: string) => void;
+  delete: (key: string) => void;
+};
+
 const listeners = new Map<string, Set<Listener>>();
+const cache = new Map<string, string>();
 
 function notify(key: string) {
   listeners.get(key)?.forEach(cb => cb());
@@ -289,7 +297,7 @@ function subscribe(key: string, listener: Listener) {
   };
 }
 
-// Hydrate cache on startup so synchronous reads match MMKV behavior once loaded
+// Hydrate in-memory cache on startup for synchronous reads in Expo Go
 void AsyncStorage.getAllKeys().then(async (keys) => {
   if (!keys.length) {
     return;
@@ -303,11 +311,15 @@ void AsyncStorage.getAllKeys().then(async (keys) => {
   }
 });
 
-export const storage = {
-  getString(key: string): string | undefined {
+/** True when using native MMKV (false in Expo Go mode). */
+export const isUsingMMKV = false;
+
+/** Pure AsyncStorage + in-memory cache adapter for Expo Go (managed by setup.py). */
+export const storage: StorageAdapter = {
+  getString(key: string) {
     return cache.get(key);
   },
-  getBoolean(key: string): boolean | undefined {
+  getBoolean(key: string) {
     const raw = cache.get(key);
     if (raw === undefined) {
       return undefined;
@@ -330,7 +342,7 @@ export const storage = {
   },
 };
 
-export function useStorageString(key: string, _storage?: typeof storage) {
+export function useStorageString(key: string, _storage?: StorageAdapter) {
   const value = React.useSyncExternalStore(
     cb => subscribe(key, cb),
     () => storage.getString(key),
@@ -350,7 +362,7 @@ export function useStorageString(key: string, _storage?: typeof storage) {
   return [value, setValue] as const;
 }
 
-export function useStorageBoolean(key: string, _storage?: typeof storage) {
+export function useStorageBoolean(key: string, _storage?: StorageAdapter) {
   const value = React.useSyncExternalStore(
     cb => subscribe(key, cb),
     () => storage.getBoolean(key),
@@ -384,9 +396,107 @@ export async function removeItem(key: string) {
 }
 """
 
-DEV_BUILD_STORAGE_TSX = """import { createMMKV } from 'react-native-mmkv';
+DEV_BUILD_STORAGE_TSX = """import * as React from 'react';
+import { createMMKV } from 'react-native-mmkv';
 
-export const storage = createMMKV();
+type Listener = () => void;
+
+export type StorageAdapter = {
+  getString: (key: string) => string | undefined;
+  getBoolean: (key: string) => boolean | undefined;
+  set: (key: string, value: string | boolean | number) => void;
+  remove: (key: string) => void;
+  delete: (key: string) => void;
+};
+
+const listeners = new Map<string, Set<Listener>>();
+
+function notify(key: string) {
+  listeners.get(key)?.forEach(cb => cb());
+}
+
+function subscribe(key: string, listener: Listener) {
+  if (!listeners.has(key)) {
+    listeners.set(key, new Set());
+  }
+  listeners.get(key)!.add(listener);
+  return () => {
+    listeners.get(key)?.delete(listener);
+  };
+}
+
+const mmkv = createMMKV();
+
+/** True when using native MMKV (dev builds, preview, and production). */
+export const isUsingMMKV = true;
+
+/** Pure native MMKV storage engine (managed by setup.py). */
+export const storage: StorageAdapter = {
+  getString: (key: string) => mmkv.getString(key),
+  getBoolean: (key: string) => mmkv.getBoolean(key),
+  set: (key: string, value: string | boolean | number) => {
+    mmkv.set(key, value);
+    notify(key);
+  },
+  remove: (key: string) => {
+    if (typeof mmkv.remove === 'function') {
+      mmkv.remove(key);
+    }
+    else {
+      (mmkv as { delete?: (k: string) => void }).delete?.(key);
+    }
+    notify(key);
+  },
+  delete: (key: string) => {
+    if (typeof mmkv.remove === 'function') {
+      mmkv.remove(key);
+    }
+    else {
+      (mmkv as { delete?: (k: string) => void }).delete?.(key);
+    }
+    notify(key);
+  },
+};
+
+export function useStorageString(key: string, _storage?: StorageAdapter) {
+  const value = React.useSyncExternalStore(
+    cb => subscribe(key, cb),
+    () => storage.getString(key),
+    () => undefined,
+  );
+  const setValue = React.useCallback(
+    (next: string | undefined) => {
+      if (next === undefined) {
+        storage.remove(key);
+      }
+      else {
+        storage.set(key, next);
+      }
+    },
+    [key],
+  );
+  return [value, setValue] as const;
+}
+
+export function useStorageBoolean(key: string, _storage?: StorageAdapter) {
+  const value = React.useSyncExternalStore(
+    cb => subscribe(key, cb),
+    () => storage.getBoolean(key),
+    () => undefined,
+  );
+  const setValue = React.useCallback(
+    (next: boolean | undefined) => {
+      if (next === undefined) {
+        storage.remove(key);
+      }
+      else {
+        storage.set(key, next);
+      }
+    },
+    [key],
+  );
+  return [value, setValue] as const;
+}
 
 export function getItem<T>(key: string): T | null {
   const value = storage.getString(key);
@@ -402,57 +512,37 @@ export async function removeItem(key: string) {
 }
 """
 
+MMKV_JEST_MOCK_BLOCK = """// BEGIN rn-template:storage-mock (dev-build)
+jest.mock('react-native-mmkv', () => ({
+  MMKV: jest.fn(() => ({
+    set: jest.fn(),
+    getString: jest.fn(),
+    getNumber: jest.fn(),
+    getBoolean: jest.fn(),
+    remove: jest.fn(),
+    delete: jest.fn(),
+    clearAll: jest.fn(),
+    getAllKeys: jest.fn(() => []),
+  })),
+  useMMKVString: jest.fn((_key: string) => [undefined, jest.fn()]),
+  useMMKVNumber: jest.fn((_key: string) => [undefined, jest.fn()]),
+  useMMKVBoolean: jest.fn((_key: string) => [undefined, jest.fn()]),
+  useMMKVObject: jest.fn((_key: string) => [undefined, jest.fn()]),
+  createMMKV: jest.fn(() => ({
+    set: jest.fn(),
+    getString: jest.fn(),
+    getNumber: jest.fn(),
+    getBoolean: jest.fn(),
+    remove: jest.fn(),
+    delete: jest.fn(),
+    clearAll: jest.fn(),
+    getAllKeys: jest.fn(() => []),
+  })),
+}));
+// END rn-template:storage-mock
+"""
 
-def apply_runtime_mode(mode: str, dry_run: bool) -> list[str]:
-    """Switch storage layer between Development Build (MMKV) and Expo Go (AsyncStorage)."""
-    changed: list[str] = []
-    pkg_path = ROOT / "package.json"
-    storage_path = ROOT / "src" / "lib" / "storage.tsx"
-    jest_setup_path = ROOT / "jest-setup.ts"
-    hook_files = [
-        (ROOT / "src" / "lib" / "hooks" / "use-is-first-time.tsx", "useMMKVBoolean", "useStorageBoolean"),
-        (ROOT / "src" / "lib" / "hooks" / "use-selected-theme.tsx", "useMMKVString", "useStorageString"),
-        (ROOT / "src" / "lib" / "i18n" / "utils.tsx", "useMMKVString", "useStorageString"),
-    ]
-
-    if mode == "expo-go":
-        if pkg_path.exists():
-            data = json.loads(pkg_path.read_text(encoding="utf-8"))
-            deps = data.get("dependencies", {})
-            deps.pop("react-native-mmkv", None)
-            deps.pop("react-native-nitro-modules", None)
-            deps["@react-native-async-storage/async-storage"] = "2.2.0"
-            data["dependencies"] = dict(sorted(deps.items()))
-            if not dry_run:
-                pkg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            changed.append("package.json (swapped MMKV -> AsyncStorage for Expo Go)")
-
-        if storage_path.exists():
-            if not dry_run:
-                storage_path.write_text(EXPO_GO_STORAGE_TSX, encoding="utf-8")
-            changed.append("src/lib/storage.tsx (Expo Go AsyncStorage adapter)")
-
-        for fpath, old_hook, new_hook in hook_files:
-            if fpath.exists():
-                def _swap_to_expo_go(src: str, _old: str = old_hook, _new: str = new_hook) -> str:
-                    src = src.replace(f"import {{ {_old} }} from 'react-native-mmkv';\n", "")
-                    if _new not in src:
-                        src = src.replace(
-                            "import { storage } from '../storage';",
-                            f"import {{ storage, {_new} }} from '../storage';",
-                        )
-                    src = src.replace(_old, _new)
-                    return src
-
-                if update_file(fpath, _swap_to_expo_go, dry_run):
-                    changed.append(str(fpath.relative_to(ROOT)))
-
-        if jest_setup_path.exists():
-            def _mock_async(src: str) -> str:
-                if "@react-native-async-storage/async-storage" in src:
-                    return src
-                return src + """
-// Mock AsyncStorage for Expo Go mode
+ASYNC_STORAGE_JEST_MOCK_BLOCK = """// BEGIN rn-template:storage-mock (expo-go)
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
@@ -463,47 +553,137 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     multiGet: jest.fn(async () => []),
   },
 }));
+// END rn-template:storage-mock
 """
-            if update_file(jest_setup_path, _mock_async, dry_run):
-                changed.append("jest-setup.ts (added AsyncStorage mock)")
 
-    elif mode == "dev-build":
-        if pkg_path.exists():
-            data = json.loads(pkg_path.read_text(encoding="utf-8"))
-            deps = data.get("dependencies", {})
-            deps.pop("@react-native-async-storage/async-storage", None)
-            deps["react-native-mmkv"] = "~4.3.2"
-            deps["react-native-nitro-modules"] = "^0.37.2"
-            data["dependencies"] = dict(sorted(deps.items()))
-            if not dry_run:
-                pkg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-            changed.append("package.json (restored MMKV for Development Build)")
 
-        if storage_path.exists():
-            current_s = storage_path.read_text(encoding="utf-8")
-            if "createMMKV" not in current_s:
-                if not dry_run:
-                    storage_path.write_text(DEV_BUILD_STORAGE_TSX, encoding="utf-8")
-                changed.append("src/lib/storage.tsx (restored MMKV)")
+def _sync_jest_storage_mock(jest_setup_path: Path, mode: str, dry_run: bool) -> bool:
+    """Keep only the active mode's storage mock in jest-setup.ts (idempotent)."""
+    if not jest_setup_path.exists():
+        return False
+    target_block = ASYNC_STORAGE_JEST_MOCK_BLOCK if mode == "expo-go" else MMKV_JEST_MOCK_BLOCK
 
-        for fpath, old_hook, new_hook in hook_files:
-            if fpath.exists():
-                def _swap_to_dev(src: str, _old: str = old_hook, _new: str = new_hook) -> str:
-                    if _new not in src:
-                        return src
-                    src = src.replace(
-                        f"import {{ storage, {_new} }} from '../storage';",
-                        f"import {{ {_old} }} from 'react-native-mmkv';\nimport {{ storage }} from '../storage';",
-                    )
-                    src = src.replace(_new, _old)
-                    return src
+    def _transform(src: str) -> str:
+        # Remove marked block if present
+        cleaned = re.sub(
+            r"\n*// BEGIN rn-template:storage-mock.*?// END rn-template:storage-mock\n*",
+            "\n\n",
+            src,
+            flags=re.S,
+        )
+        # Also remove any legacy unmarked mocks from older template copies
+        cleaned = re.sub(
+            r"\n*// Mock react-native-mmkv\njest\.mock\('react-native-mmkv', \(\) => \(\{.*?\}\)\);\n*",
+            "\n\n",
+            cleaned,
+            flags=re.S,
+        )
+        cleaned = re.sub(
+            r"\n*// Mock AsyncStorage[^\n]*\njest\.mock\('@react-native-async-storage/async-storage', \(\) => \(\{.*?\}\)\);\n*",
+            "\n\n",
+            cleaned,
+            flags=re.S,
+        )
+        return cleaned.rstrip() + "\n\n" + target_block
 
-                if update_file(fpath, _swap_to_dev, dry_run):
-                    changed.append(str(fpath.relative_to(ROOT)))
+    return update_file(jest_setup_path, _transform, dry_run)
 
+
+def _normalize_storage_hooks(dry_run: bool) -> list[str]:
+    """Ensure hook files use the unified useStorage* API from ../storage (handles legacy clones)."""
+    changed: list[str] = []
+    hook_files = [
+        (ROOT / "src" / "lib" / "hooks" / "use-is-first-time.tsx", "useMMKVBoolean", "useStorageBoolean"),
+        (ROOT / "src" / "lib" / "hooks" / "use-selected-theme.tsx", "useMMKVString", "useStorageString"),
+        (ROOT / "src" / "lib" / "i18n" / "utils.tsx", "useMMKVString", "useStorageString"),
+    ]
+    for fpath, old_hook, new_hook in hook_files:
+        if not fpath.exists():
+            continue
+
+        def _migrate(src: str, _old: str = old_hook, _new: str = new_hook) -> str:
+            if _old not in src:
+                return src
+            src = re.sub(
+                rf"import \{{[^}}]*\b{_old}\b[^}}]*\}} from 'react-native-mmkv';\n?",
+                "",
+                src,
+            )
+            if _new not in src:
+                src = src.replace(
+                    "import { storage } from '../storage';",
+                    f"import {{ storage, {_new} }} from '../storage';",
+                )
+            src = src.replace(_old, _new)
+            return src
+
+        if update_file(fpath, _migrate, dry_run):
+            changed.append(f"{fpath.relative_to(ROOT)} (migrated {old_hook} -> {new_hook})")
     return changed
 
 
+def apply_runtime_mode(mode: str, dry_run: bool, remove_inactive: bool = True) -> list[str]:
+    """Dynamically swap storage layer so ONLY the active backend exists (zero unused requires)."""
+    changed: list[str] = []
+    pkg_path = ROOT / "package.json"
+    storage_path = ROOT / "src" / "lib" / "storage.tsx"
+    jest_setup_path = ROOT / "jest-setup.ts"
+
+    if mode == "expo-go":
+        if pkg_path.exists():
+            raw = pkg_path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            deps = data.get("dependencies", {})
+            if remove_inactive:
+                deps.pop("react-native-mmkv", None)
+                deps.pop("react-native-nitro-modules", None)
+            deps["@react-native-async-storage/async-storage"] = "2.2.0"
+            data["dependencies"] = dict(sorted(deps.items()))
+            new_raw = json.dumps(data, indent=2) + "\n"
+            if new_raw != raw:
+                if not dry_run:
+                    pkg_path.write_text(new_raw, encoding="utf-8")
+                changed.append("package.json (Expo Go: AsyncStorage only, removed MMKV & Nitro)")
+
+        if storage_path.exists():
+            current_s = storage_path.read_text(encoding="utf-8")
+            if current_s != EXPO_GO_STORAGE_TSX:
+                if not dry_run:
+                    storage_path.write_text(EXPO_GO_STORAGE_TSX, encoding="utf-8")
+                changed.append("src/lib/storage.tsx (pure AsyncStorage adapter — MMKV removed)")
+
+        changed.extend(_normalize_storage_hooks(dry_run))
+        if _sync_jest_storage_mock(jest_setup_path, "expo-go", dry_run):
+            changed.append("jest-setup.ts (swapped to AsyncStorage mock only)")
+
+    elif mode == "dev-build":
+        if pkg_path.exists():
+            raw = pkg_path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            deps = data.get("dependencies", {})
+            if remove_inactive:
+                deps.pop("@react-native-async-storage/async-storage", None)
+            deps["react-native-mmkv"] = "~4.3.2"
+            deps["react-native-nitro-modules"] = "^0.37.2"
+            data["dependencies"] = dict(sorted(deps.items()))
+            new_raw = json.dumps(data, indent=2) + "\n"
+            if new_raw != raw:
+                if not dry_run:
+                    pkg_path.write_text(new_raw, encoding="utf-8")
+                changed.append("package.json (dev-build: MMKV + Nitro only, removed AsyncStorage)")
+
+        if storage_path.exists():
+            current_s = storage_path.read_text(encoding="utf-8")
+            if current_s != DEV_BUILD_STORAGE_TSX:
+                if not dry_run:
+                    storage_path.write_text(DEV_BUILD_STORAGE_TSX, encoding="utf-8")
+                changed.append("src/lib/storage.tsx (pure MMKV adapter — AsyncStorage removed)")
+
+        changed.extend(_normalize_storage_hooks(dry_run))
+        if _sync_jest_storage_mock(jest_setup_path, "dev-build", dry_run):
+            changed.append("jest-setup.ts (swapped to MMKV mock only)")
+
+    return changed
 
 
 def _mode_required_packages(mode: str) -> list[str]:
@@ -525,39 +705,127 @@ def missing_mode_packages(mode: str) -> list[str]:
     return missing
 
 
-def sync_mode_dependencies(mode: str, pm: str, dry_run: bool) -> dict[str, object]:
-    """Run the active package manager's install command to sync mode dependencies."""
+def _mode_package_specs(mode: str) -> tuple[list[str], list[str]]:
+    """Return (packages_to_add_with_versions, packages_to_remove) for `mode`."""
+    if mode == "expo-go":
+        return (
+            ["@react-native-async-storage/async-storage@2.2.0"],
+            ["react-native-mmkv", "react-native-nitro-modules"],
+        )
+    return (
+        ["react-native-mmkv@~4.3.2", "react-native-nitro-modules@^0.37.2"],
+        ["@react-native-async-storage/async-storage"],
+    )
+
+
+def _installed_in_project(pkgs: list[str]) -> list[str]:
+    """Return packages from `pkgs` that exist in node_modules/ or package.json deps."""
+    present: set[str] = set()
+    nm_dir = ROOT / "node_modules"
+    for pkg in pkgs:
+        if (nm_dir / Path(*pkg.split("/"))).exists():
+            present.add(pkg)
+    pkg_path = ROOT / "package.json"
+    if pkg_path.exists():
+        try:
+            deps = json.loads(pkg_path.read_text(encoding="utf-8")).get("dependencies", {})
+            for pkg in pkgs:
+                if pkg in deps:
+                    present.add(pkg)
+        except Exception:
+            pass
+    return [pkg for pkg in pkgs if pkg in present]
+
+
+def sync_mode_dependencies(
+    mode: str,
+    pm: str,
+    dry_run: bool,
+    previous_remove_pkgs: Optional[list[str]] = None,
+    remove_inactive: bool = True,
+) -> dict[str, object]:
+    """Remove inactive storage packages and add active ones with the picked package manager."""
     resolved_pm = pm if pm in PM_CONFIG else detect_current_pm()
     if resolved_pm not in PM_CONFIG:
         resolved_pm = "pnpm"
     pm_info = PM_CONFIG[resolved_pm]
-    install_cmd = pm_info["install_cmd"].split()
-    cmd_str = " ".join(install_cmd)
+    add_specs, remove_candidates = _mode_package_specs(mode)
+    remove_pkgs = (
+        (
+            [pkg for pkg in remove_candidates if pkg in previous_remove_pkgs]
+            if previous_remove_pkgs is not None
+            else _installed_in_project(remove_candidates)
+        )
+        if remove_inactive
+        else []
+    )
+    add_cmd = [*pm_info["add_cmd"].split(), *add_specs]
+    remove_cmd = [*pm_info["remove_cmd"].split(), *remove_pkgs] if remove_pkgs else []
+    add_str = " ".join(add_cmd)
+    remove_str = " ".join(remove_cmd)
+    combined_cmd = f"{remove_str} && {add_str}" if remove_str else add_str
 
     if dry_run:
         return {
-            "step": "install",
-            "command": cmd_str,
+            "step": "mode_sync",
+            "command": combined_cmd,
+            "remove_command": remove_str,
+            "add_command": add_str,
             "ok": True,
             "dry_run": True,
             "missing_packages": missing_mode_packages(mode),
         }
 
-    res = run_step(install_cmd, "install")
+    steps: list[dict[str, object]] = []
+    warnings: list[str] = []
+
+    if remove_cmd:
+        rem_res = run_step(remove_cmd, "remove")
+        steps.append(rem_res)
+        if not rem_res["ok"]:
+            if rem_res.get("returncode") == 127:
+                rem_res["command"] = combined_cmd
+                rem_res["steps"] = steps
+                return rem_res
+            err_line = str(rem_res.get("stderr_tail", "")).strip().splitlines()
+            warnings.append(
+                f"`{remove_str}` exited with {rem_res.get('returncode')}"
+                + (f" ({err_line[-1]})" if err_line else "")
+                + " — continuing to install active packages."
+            )
+
+    add_res = run_step(add_cmd, "add")
+    steps.append(add_res)
     missing_after = missing_mode_packages(mode)
-    res["missing_packages"] = missing_after
-    if res["ok"] and missing_after:
-        res["warning"] = (
+    if add_res["ok"] and missing_after:
+        warnings.append(
             f"Install finished, but expected package(s) still missing in node_modules: "
-            f"{', '.join(missing_after)}. Try deleting node_modules and running `{cmd_str}`."
+            f"{', '.join(missing_after)}. Try deleting node_modules and running `{pm_info['install_cmd']}`."
         )
-    return res
+
+    result: dict[str, object] = {
+        "step": "mode_sync",
+        "command": combined_cmd,
+        "remove_command": remove_str,
+        "add_command": add_str,
+        "ok": bool(add_res["ok"]),
+        "returncode": add_res.get("returncode", 0),
+        "stdout_tail": add_res.get("stdout_tail", ""),
+        "stderr_tail": add_res.get("stderr_tail", ""),
+        "steps": steps,
+        "missing_packages": missing_after,
+    }
+    if warnings:
+        result["warning"] = " | ".join(warnings)
+    return result
 
 PM_CONFIG = {
     "pnpm": {
         "package_manager_field": "pnpm@10.12.3",
         "only_allow": "npx only-allow pnpm",
         "install_cmd": "pnpm install",
+        "add_cmd": "pnpm add",
+        "remove_cmd": "pnpm remove",
         "run_prefix": "pnpm run ",
         "expo_prebuild": "pnpm expo prebuild",
         "files": {
@@ -569,6 +837,8 @@ PM_CONFIG = {
         "package_manager_field": "npm@10.9.0",
         "only_allow": "npx only-allow npm",
         "install_cmd": "npm install",
+        "add_cmd": "npm install",
+        "remove_cmd": "npm uninstall",
         "run_prefix": "npm run ",
         "expo_prebuild": "npx expo prebuild",
         "files": {
@@ -580,6 +850,8 @@ PM_CONFIG = {
         "package_manager_field": "yarn@4.6.0",
         "only_allow": "npx only-allow yarn",
         "install_cmd": "yarn install",
+        "add_cmd": "yarn add",
+        "remove_cmd": "yarn remove",
         "run_prefix": "yarn ",
         "expo_prebuild": "yarn expo prebuild",
         "files": {
@@ -591,6 +863,8 @@ PM_CONFIG = {
         "package_manager_field": "bun@1.2.0",
         "only_allow": "npx only-allow bun",
         "install_cmd": "bun install",
+        "add_cmd": "bun add",
+        "remove_cmd": "bun remove",
         "run_prefix": "bun run ",
         "expo_prebuild": "bunx expo prebuild",
         "files": {
@@ -1390,7 +1664,18 @@ def run_category_menu(args: argparse.Namespace) -> None:
             print(f"  {cyan('1')} Development / Native Build {dim('(react-native-mmkv + Nitro — fastest, full native)')}")
             print(f"  {cyan('2')} Expo Go                    {dim('(AsyncStorage adapter — instant preview, no rebuild)')}")
             mode_pick = prompt("Choose runtime mode (1 or 2)", default_mode_idx)
-            cfg["mode"] = "expo-go" if mode_pick.strip() == "2" else "dev-build"
+            chosen_mode = "expo-go" if mode_pick.strip() == "2" else "dev-build"
+            cfg["mode"] = chosen_mode
+            _, other_candidates = _mode_package_specs(chosen_mode)
+            other_installed = _installed_in_project(other_candidates)
+            if other_installed:
+                other_list = ", ".join(other_installed)
+                cfg["remove_inactive_mode_pkgs"] = prompt_bool(
+                    f"Remove inactive package(s) ({other_list})? (No keeps them installed)",
+                    True,
+                )
+            else:
+                cfg["remove_inactive_mode_pkgs"] = True
         elif choice == "7":
             print(f"\n{bold('Android NDK Configuration')}")
             broken_ndks = ndk_info["installed_broken"]
@@ -1435,9 +1720,14 @@ def run_category_menu(args: argparse.Namespace) -> None:
                 changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
             if choice == "6":
                 target_mode = str(cfg["mode"])
-                changed.extend(apply_runtime_mode(target_mode, dry_run=True))
+                remove_inactive = bool(cfg.get("remove_inactive_mode_pkgs", True))
+                changed.extend(apply_runtime_mode(target_mode, dry_run=True, remove_inactive=remove_inactive))
                 if target_mode != current_mode or missing_mode_packages(target_mode):
-                    pm_cmd = PM_CONFIG.get(str(cfg["pm"]), PM_CONFIG["pnpm"])["install_cmd"]
+                    pm_cmd = str(
+                        sync_mode_dependencies(
+                            target_mode, str(cfg["pm"]), dry_run=True, remove_inactive=remove_inactive
+                        )["command"]
+                    )
                     changed.append(f"would run: {pm_cmd} (sync {target_mode} dependencies)")
             if choice == "7":
                 changed.extend(apply_ndk_version(str(cfg["ndk_version"]), dry_run=True, reanimated_cxx_dir=str(cfg.get("reanimated_cxx_dir", ""))))
@@ -1459,14 +1749,31 @@ def run_category_menu(args: argparse.Namespace) -> None:
         if choice == "6":
             target_mode = str(cfg["mode"])
             target_pm = str(cfg["pm"])
+            remove_inactive = bool(cfg.get("remove_inactive_mode_pkgs", True))
             mode_changed = target_mode != current_mode
-            changed.extend(apply_runtime_mode(target_mode, dry_run=False))
+            _, rem_candidates = _mode_package_specs(target_mode)
+            pkgs_to_remove = _installed_in_project(rem_candidates) if remove_inactive else []
+            changed.extend(apply_runtime_mode(target_mode, dry_run=False, remove_inactive=remove_inactive))
             missing_before = missing_mode_packages(target_mode)
-            if mode_changed or missing_before:
-                pm_cmd = PM_CONFIG.get(target_pm, PM_CONFIG["pnpm"])["install_cmd"]
-                reason = "mode changed" if mode_changed else f"missing {', '.join(missing_before)}"
-                print(cyan(f"\n→ Running `{pm_cmd}` ({reason})..."))
-                mode_install_result = sync_mode_dependencies(target_mode, target_pm, dry_run=False)
+            if mode_changed or missing_before or pkgs_to_remove:
+                preview = sync_mode_dependencies(
+                    target_mode,
+                    target_pm,
+                    dry_run=True,
+                    previous_remove_pkgs=pkgs_to_remove,
+                    remove_inactive=remove_inactive,
+                )
+                reason = "mode changed" if mode_changed else (
+                    f"removing {', '.join(pkgs_to_remove)}" if pkgs_to_remove else f"missing {', '.join(missing_before)}"
+                )
+                print(cyan(f"\n→ Running `{preview['command']}` ({reason})..."))
+                mode_install_result = sync_mode_dependencies(
+                    target_mode,
+                    target_pm,
+                    dry_run=False,
+                    previous_remove_pkgs=pkgs_to_remove,
+                    remove_inactive=remove_inactive,
+                )
                 if mode_install_result["ok"]:
                     changed.append(f"ran: {mode_install_result['command']}")
                     if mode_install_result.get("warning"):
@@ -1657,12 +1964,23 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     elif interactive:
         print()
         print(bold("Runtime mode:"))
-        print(f"  {cyan('1')} Development Build {dim('(MMKV + Nitro — fastest, full native support) [default]')}")
-        print(f"  {cyan('2')} Expo Go           {dim('(AsyncStorage adapter — instant preview, no native rebuild)')}")
+        print(f"  {cyan('1')} Development Build {dim('(pure MMKV + Nitro — fastest, full native support) [default]')}")
+        print(f"  {cyan('2')} Expo Go           {dim('(pure AsyncStorage — instant preview, no native rebuild)')}")
         choice = prompt("Choose runtime mode (1 or 2)", "1")
         runtime_mode = "expo-go" if choice.strip() == "2" else "dev-build"
     else:
         runtime_mode = "dev-build"
+
+    _, wiz_other_candidates = _mode_package_specs(runtime_mode)
+    wiz_other_installed = _installed_in_project(wiz_other_candidates)
+    if interactive and wiz_other_installed:
+        other_list = ", ".join(wiz_other_installed)
+        remove_inactive_mode_pkgs = prompt_bool(
+            f"Remove inactive package(s) ({other_list})? (No keeps them installed)",
+            True,
+        )
+    else:
+        remove_inactive_mode_pkgs = True
 
     if interactive:
         print()
@@ -1688,6 +2006,7 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         "repo_url": repo_url,
         "bg_color": bg_color,
         "mode": runtime_mode,
+        "remove_inactive_mode_pkgs": remove_inactive_mode_pkgs,
         "pm": pm,
         "delete_other_pm": delete_other_pm,
         "reset_git": reset_git,
@@ -1710,7 +2029,7 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         ("API URL", api_url or "(unchanged)"),
         ("Repo URL", repo_url or "(removed)"),
         ("Package Manager", f"{pm} (delete others: {'Yes' if delete_other_pm else 'No'})"),
-        ("Runtime Mode", "Auto (Expo Go: AsyncStorage | Native/Prod: MMKV)"),
+        ("Runtime Mode", "Development Build (pure MMKV + Nitro)" if runtime_mode == "dev-build" else "Expo Go (pure AsyncStorage)"),
         ("Brand BG Color", bg_color),
         ("Reset Git", "Yes" if reset_git else "No"),
         ("Remove cli/ & docs/", "Yes" if remove_cli_docs else "No"),
@@ -1722,13 +2041,23 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         print()
 
     prev_mode = detect_current_mode()
+    wiz_mode = str(cfg["mode"])
+    wiz_pm = str(cfg["pm"])
+    wiz_remove_inactive = bool(cfg.get("remove_inactive_mode_pkgs", True))
+    wiz_pkgs_to_remove = wiz_other_installed if wiz_remove_inactive else []
     if args.dry_run:
         changed = apply_config(cfg, dry_run=True)
-        changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=True))
-        changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=True))
-        if str(cfg["mode"]) != prev_mode or (ROOT / "node_modules").exists() and missing_mode_packages(str(cfg["mode"])):
-            pm_cmd = PM_CONFIG[str(cfg["pm"])]["install_cmd"]
-            changed.append(f"would run: {pm_cmd} (sync {cfg['mode']} dependencies)")
+        changed.extend(apply_runtime_mode(wiz_mode, dry_run=True, remove_inactive=wiz_remove_inactive))
+        changed.extend(apply_package_manager(wiz_pm, bool(cfg["delete_other_pm"]), dry_run=True))
+        if wiz_mode != prev_mode or wiz_pkgs_to_remove or ((ROOT / "node_modules").exists() and missing_mode_packages(wiz_mode)):
+            preview_sync = sync_mode_dependencies(
+                wiz_mode,
+                wiz_pm,
+                dry_run=True,
+                previous_remove_pkgs=wiz_pkgs_to_remove,
+                remove_inactive=wiz_remove_inactive,
+            )
+            changed.append(f"would run: {preview_sync['command']} (sync {wiz_mode} dependencies)")
         print(yellow("DRY RUN — no files were modified."))
         print("Would update:")
         for item in changed:
@@ -1740,8 +2069,8 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         return
 
     changed = apply_config(cfg, dry_run=False)
-    changed.extend(apply_runtime_mode(str(cfg["mode"]), dry_run=False))
-    changed.extend(apply_package_manager(str(cfg["pm"]), bool(cfg["delete_other_pm"]), dry_run=False))
+    changed.extend(apply_runtime_mode(wiz_mode, dry_run=False, remove_inactive=wiz_remove_inactive))
+    changed.extend(apply_package_manager(wiz_pm, bool(cfg["delete_other_pm"]), dry_run=False))
     ndk_version = args.ndk_version or detect_current_ndk_setting()
     cfg["ndk_version"] = ndk_version
     reanimated_cxx_dir = args.reanimated_cxx_dir or ""
@@ -1750,12 +2079,40 @@ def run_full_wizard(args: argparse.Namespace) -> None:
     ai_docs_mode = args.ai_docs or "init"
     changed.extend(apply_ai_docs(ai_docs_mode, cfg, dry_run=False))
     save_state(cfg, dry_run=False)
-    mode_needs_install = str(cfg["mode"]) != prev_mode or (
-        (ROOT / "node_modules").exists() and bool(missing_mode_packages(str(cfg["mode"])))
-    )
-    do_install = bool(args.install or args.preset == "full" or mode_needs_install)
+    do_install = bool(args.install or args.preset == "full")
     do_verify = bool(args.verify or args.preset == "full")
-    actions = run_orchestrator_actions(str(cfg["pm"]), do_install, do_verify, dry_run=False)
+    actions = run_orchestrator_actions(wiz_pm, do_install, do_verify, dry_run=False)
+    mode_needs_sync = wiz_mode != prev_mode or bool(wiz_pkgs_to_remove) or (
+        (ROOT / "node_modules").exists() and bool(missing_mode_packages(wiz_mode))
+    )
+    if mode_needs_sync:
+        if not args.json:
+            preview_sync = sync_mode_dependencies(
+                wiz_mode,
+                wiz_pm,
+                dry_run=True,
+                previous_remove_pkgs=wiz_pkgs_to_remove,
+                remove_inactive=wiz_remove_inactive,
+            )
+            print(cyan(f"\n→ Running `{preview_sync['command']}` (syncing {wiz_mode} dependencies)..."))
+        mode_res = sync_mode_dependencies(
+            wiz_mode,
+            wiz_pm,
+            dry_run=False,
+            previous_remove_pkgs=wiz_pkgs_to_remove,
+            remove_inactive=wiz_remove_inactive,
+        )
+        actions.append(mode_res)
+        if mode_res["ok"]:
+            changed.append(f"ran: {mode_res['command']}")
+            if not args.json and mode_res.get("warning"):
+                print(yellow(f"  ⚠ {mode_res['warning']}"))
+        elif not args.json:
+            err_tail = str(mode_res.get("stderr_tail", "")).strip()
+            print(red(f"  ✗ `{mode_res['command']}` failed (exit {mode_res.get('returncode')})."))
+            if err_tail:
+                print(dim(f"    {err_tail.splitlines()[-1]}"))
+            print(yellow(f"  ! Run `{mode_res['command']}` manually to finish syncing dependencies."))
     if args.json:
         all_ok = all(a["ok"] for a in actions)
         print(json.dumps({"ok": all_ok, "dry_run": False, "changed": changed, "actions": actions, "config": cfg}, indent=2))
@@ -1782,6 +2139,13 @@ def run_full_wizard(args: argparse.Namespace) -> None:
         print(f"  2. {cyan('npx eas-cli init'.ljust(32))} {dim('# link your EAS project ID')}")
     print(f"  {'3' if not eas_project_id else '2'}. {cyan(prebuild_cmd.ljust(32))} {dim('# optional: native dev build (Expo Go works directly!)')}")
     print(f"  {'4' if not eas_project_id else '3'}. {cyan(start_cmd.ljust(32))} {dim('# start Metro bundler')}")
+    print()
+    print(bold("Tip — Re-run anytime for all features:"))
+    print(f"  Run {cyan('python setup.py')} again to open the full Configuration Menu:")
+    print(f"  {dim('• App Identity, Store/Bundle IDs, Expo/EAS, Env & Branding')}")
+    print(f"  {dim('• Package Manager & Runtime Mode (MMKV ↔ Expo Go with keep/remove control)')}")
+    print(f"  {dim('• Android NDK auto-detection & Windows MAX_PATH CMake fix')}")
+    print(f"  {dim('• Template Cleanup & two-tier AI Agent Docs (.ai/human + .ai/agent)')}")
     print()
 
 

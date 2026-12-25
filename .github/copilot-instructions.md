@@ -9,3 +9,5 @@ Read `.ai/agent/INDEX.md` first (token-efficient router), then `.ai/human/rules.
 5. **Testing**: Use async `render()` / `setup()` with `@testing-library/react-native` v14.
 6. **Verify**: Run `pnpm run type-check`, `pnpm run lint`, `pnpm run lint:translations`, and `pnpm run test`.
 7. **Commits**: Always use Conventional Commits.
+
+- **Storage & `setup.py`**: Storage is strictly mode-isolated (`dev-build` = pure MMKV, `expo-go` = pure AsyncStorage) — never mix static `require()` calls for both. Drive changes via `python3 setup.py --status --json`, `--mode <dev-build|expo-go>`, `--pm <pnpm|npm|yarn|bun>`, `--ndk-version auto --reanimated-cxx-dir <dir>` (`-DCMAKE_OBJECT_PATH_MAX=200`). See `AGENTS.md` for full orchestrator flags.

@@ -7,6 +7,10 @@ sync: 1:1 with codebase
 
 | Date | Scope | Summary | Key Files |
 | :--- | :--- | :--- | :--- |
+| 2026-12-25 | `docs(readme,agents)` | Added keep/remove inactive package prompt & native PM sync to first-launch wizard with end-of-wizard menu tip; expanded `README.md`, `AGENTS.md`, `claude.md`, Copilot, and Cursor docs with full `setup.py` guide. | `setup.py`, `README.md`, `AGENTS.md`, `claude.md`, `.github/copilot-instructions.md`, `.cursor/rules/rn-template.mdc` |
+| 2026-12-25 | `feat(setup)` | Added prompt in Category 6 (Runtime Mode) letting users choose whether to keep or remove inactive storage packages (`remove_inactive` flag on `apply_runtime_mode` and `sync_mode_dependencies`). | `setup.py` |
+| 2026-12-25 | `feat(setup)` | Updated runtime mode switching to remove inactive storage packages and add active ones using the picked package manager's native commands (`pnpm`/`npm`/`yarn`/`bun`). | `setup.py` |
+| 2026-12-25 | `feat(setup)` | Made `setup.py` isolate storage completely per mode: `dev-build` keeps pure MMKV (`src/lib/storage.tsx`, `jest-setup.ts`, `package.json`), `expo-go` keeps pure AsyncStorage, with zero unused `require()` calls, legacy hook/mock migration, and idempotent round-trip switching. | `setup.py`, `src/lib/storage.tsx`, `jest-setup.ts`, `package.json` |
 | 2026-12-25 | `fix(setup)` | Bumped `CMAKE_OBJECT_PATH_MAX` from `128` to `200` in `android/app/build.gradle` so CMake hashes `rngesturehandler_codegen` (138-char object dir) instead of falling back to the unhashed >260-char path on Windows. | `setup.py`, `TROUBLESHOOTING.md` |
 | 2026-12-25 | `feat(setup)` | Auto-run active package manager install when switching runtime modes (`expo-go` ↔ `dev-build`), handle missing PM/install errors/missing `node_modules` packages gracefully, and add Metro `--clear` / native rebuild reminders. | `setup.py` |
 | 2026-12-25 | `fix(setup)` | Added `-DCMAKE_OBJECT_PATH_MAX=128` to `android.defaultConfig.externalNativeBuild.cmake` inside `android/app/build.gradle` so CMake hashes long `.o` paths on Windows. | `setup.py`, `TROUBLESHOOTING.md` |

@@ -12,3 +12,5 @@ alwaysApply: true
 - Use `python3 setup.py` for configuration (`--status --json`, `--schema`, `--config <file.json> --yes --json`, `--ai-docs {keep,init,bootstrap,reset}`, `--preset full`, `--install`, `--verify`, `--dry-run`, `--full`).
 - Use `@/` imports; import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, `useIsFocused` from `expo-router`; `SafeAreaView` from `react-native-safe-area-context`; guard `SplashScreen.setOptions()` with `!isRunningInExpoGo()`; use `@/lib/storage` for persistence.
 - Follow Conventional Commits and verify with `type-check`, `lint`, `lint:translations`, and `test`.
+
+- **Storage & `setup.py`**: Storage is strictly mode-isolated (`dev-build` = pure MMKV, `expo-go` = pure AsyncStorage) — never mix static `require()` calls for both. Drive changes via `python3 setup.py --status --json`, `--mode <dev-build|expo-go>`, `--pm <pnpm|npm|yarn|bun>`, `--ndk-version auto --reanimated-cxx-dir <dir>` (`-DCMAKE_OBJECT_PATH_MAX=200`). See `AGENTS.md` for full orchestrator flags.

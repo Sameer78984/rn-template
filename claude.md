@@ -9,3 +9,5 @@ Start by reading `.ai/agent/INDEX.md` (selective file router), `.ai/human/rules.
 - **Theming & Navigation**: Import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, and `useIsFocused` from `expo-router`. Import `SafeAreaView` from `react-native-safe-area-context`. Guard `SplashScreen.setOptions()` with `!isRunningInExpoGo()` from `'expo'`.
 - **Verification**: `pnpm run type-check && pnpm run lint && pnpm run lint:translations && pnpm run test`.
 - **Commits**: Conventional Commits enforced by `commitlint`.
+
+- **Storage & `setup.py`**: Storage is strictly mode-isolated (`dev-build` = pure MMKV, `expo-go` = pure AsyncStorage) — never mix static `require()` calls for both. Drive changes via `python3 setup.py --status --json`, `--mode <dev-build|expo-go>`, `--pm <pnpm|npm|yarn|bun>`, `--ndk-version auto --reanimated-cxx-dir <dir>` (`-DCMAKE_OBJECT_PATH_MAX=200`). See `AGENTS.md` for full orchestrator flags.

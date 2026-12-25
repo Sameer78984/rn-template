@@ -9,6 +9,7 @@ Do **not** ingest the whole repository into context. On every new session:
 1. Read **`.ai/agent/INDEX.md`** to jump straight to only the files needed for your task.
 2. Read **`.ai/human/rules.md`** and **`.ai/human/goals.md`** (highest authority).
 3. Read **`.ai/agent/handoff.md`** to pick up exactly where the last session left off.
+4. Run `python3 setup.py --status --json` before touching identity, package manager, storage mode, or Android NDK/CMake config.
 
 ## Two-Tier Dynamic Docs Protocol (`.ai/`)
 
@@ -31,41 +32,69 @@ Whenever you make a meaningful code or config change, update the relevant `.ai/a
 - `changelog.md` — append one concise row
 - `INDEX.md` — if new feature folders or entry points were added
 
-## Setup Orchestrator (`setup.py`)
+## Driving `setup.py` (Agent Orchestrator)
 
-`setup.py` is a zero-dependency Python 3 orchestrator that stays permanently in the repo. Always inspect state before modifying project identity, package manager, or config.
+`setup.py` is a permanent, zero-dependency Python 3 orchestrator. Always prefer driving configuration changes through `setup.py` instead of hand-editing scattered config files.
 
 ```bash
-# Inspect current state + AI docs status as JSON (read-only)
+# 1. Inspect current state (PM, mode, installed NDKs/CMakes, AI docs) as pure JSON
 python3 setup.py --status --json
 
-# Print JSON schema for --config files
+# 2. Inspect exact JSON schema accepted by --config
 python3 setup.py --schema
 
-# Apply configuration non-interactively from a JSON file
+# 3. Preview any change safely (no files modified, no installs run)
+python3 setup.py --mode expo-go --pm bun --dry-run --yes --json
+
+# 4. Apply configuration non-interactively from a JSON file
 python3 setup.py --config setup.json --yes --json
 
-# Manage dynamic .ai/ docs (never overwrites status: human-authored)
+# 5. Switch runtime mode (automatically swaps src/lib/storage.tsx, jest-setup.ts,
+#    and removes/adds packages using the picked PM's native commands)
+python3 setup.py --mode dev-build --pm bun --yes --json
+python3 setup.py --mode expo-go --pm pnpm --yes --json
+
+# 6. Configure Android NDK + Windows MAX_PATH CMake fix (split .cxx + CMAKE_OBJECT_PATH_MAX=200)
+python3 setup.py --ndk-version auto --reanimated-cxx-dir "D:/cxx/rnr" --yes --json
+
+# 7. Manage dynamic .ai/ docs (never overwrites status: human-authored)
 python3 setup.py --ai-docs bootstrap --yes --json   # populate live .ai/agent/ + draft unset .ai/human/
 python3 setup.py --ai-docs init --yes --json        # ensure .ai/ folders/files exist
 python3 setup.py --ai-docs reset --yes --json       # reset .ai/agent/ (protects .ai/human/)
 
-# Full orchestrated setup (configure + install + verify + bootstrap AI docs)
+# 8. Full orchestrated setup (configure + install + verify + bootstrap AI docs)
 python3 setup.py --name "MyApp" --package "com.acme.myapp" --pm pnpm --preset full --ai-docs bootstrap --yes --json
 ```
 
-**Important**: Do **not** commit `.rn-template.json` when packaging this repository as a reusable template.
+### Interactive Menu Categories (for human users)
+
+Tell users they can re-run `python3 setup.py` anytime to open the 10-category menu:
+`1` App Identity · `2` Store & Bundle IDs · `3` Expo/EAS Config · `4` Env & Branding · `5` Package Manager · `6` Runtime Mode (includes keep/remove inactive packages prompt) · `7` Android NDK & Windows MAX_PATH fix · `8` Template Cleanup · `9` AI Agent Docs · `10` Run Full Wizard.
+
+### `setup.py` Edge Cases & Invariants
+
+- **Pure JSON mode**: With `--json`, stdout contains **only** valid JSON (banners and summaries are suppressed).
+- **Missing PM binary / install failure**: `run_step()` resolves binaries via `shutil.which()` (no `shell=True`), returning `returncode: 127` with exact manual commands instead of crashing.
+- **Keep vs Remove inactive storage packages**: Interactive flows (`run_full_wizard` and Category `6`) prompt `remove_inactive_mode_pkgs` (default `True` = remove). Non-interactive `--yes` removes inactive packages by default.
+- **Native PM commands**:
+  - `pnpm`: `pnpm remove` / `pnpm add`
+  - `npm`: `npm uninstall` / `npm install`
+  - `yarn`: `yarn remove` / `yarn add`
+  - `bun`: `bun remove` / `bun add`
+- **Template packaging**: Do **not** commit or zip `.rn-template.json`.
 
 ## Mandatory Conventions
 
 - **Imports**: Use `@/` path aliases (`@/components/ui`, `@/lib/storage`).
 - **Navigation & Theming**: Import `Stack`, `ThemeProvider`, `DarkTheme`, `DefaultTheme`, and `useIsFocused` from **`expo-router`** (not `@react-navigation/native`).
+- **Status Bar**: Root `<StatusBar style={theme.dark ? 'light' : 'dark'} />` + `SystemUI.setBackgroundColorAsync(theme.colors.background)` (do **not** pass removed `backgroundColor` prop to `expo-status-bar` v58).
 - **SafeAreaView**: Always import `SafeAreaView` from `react-native-safe-area-context` (or `@/components/ui`).
 - **SplashScreen**: Guard `SplashScreen.setOptions(...)` with `!isRunningInExpoGo()` from `'expo'`.
-- **Storage**: Always import from `@/lib/storage` (auto-detects Expo Go `AsyncStorage` ↔ native/prod `react-native-mmkv`).
+- **Storage (STRICT ISOLATION)**: Always import from `@/lib/storage` (`storage`, `isUsingMMKV`, `useStorageString`, `useStorageBoolean`, `getItem`, `setItem`, `removeItem`). **Never** put static `require('@react-native-async-storage/async-storage')` and `require('react-native-mmkv')` in the same file — Metro resolves all static `require()` calls at bundle time. Switch modes exclusively via `setup.py`.
+- **Android Windows MAX_PATH**: Keep `-DCMAKE_OBJECT_PATH_MAX=200` (not `128` — `rngesturehandler_codegen`'s object dir is 138 chars, so `128` disables CMake MD5 hashing and causes Ninja >260-char failures).
 - **Forms**: Use **TanStack Form + Zod**.
 - **Testing**: With `@testing-library/react-native` v14, always `await render(...)` / `await setup(...)`.
-- **Native folders**: Do not edit `android/` or `ios/` directly; use Expo config plugins and `app.config.ts`.
+- **Native folders**: Prefer Expo config plugins and `app.config.ts` (or `setup.py` Category `7` for NDK/CMake overrides) over manual edits to `android/` or `ios/`.
 - **Commits**: Use **Conventional Commits** (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`).
 
 ## Verification Commands
